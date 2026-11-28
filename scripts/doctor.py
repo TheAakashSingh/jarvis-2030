@@ -84,13 +84,16 @@ def main() -> int:
                 status = -1
                 detail = type(exc).__name__
             else:
-                detail = ""
+                detail = response.text if status == 429 else ""
             if status == 200:
                 check(True, f"Gemini answers ({model})")
             elif status == 402:
                 check(False, "Gemini has credit", "add credit in https://ai.studio/projects")
             elif status in (400, 401, 403):
                 check(False, "Gemini key accepted", "create a new key in AI Studio and update .env")
+            elif status == 429 and "quota" in detail.lower():
+                check(False, "Gemini daily free quota is used up",
+                      "wait for the daily reset or enable billing in AI Studio")
             elif status in (429, 503):
                 check(False, f"Gemini is busy right now (status {status}, temporary)",
                       "wait a minute and run this check again")
