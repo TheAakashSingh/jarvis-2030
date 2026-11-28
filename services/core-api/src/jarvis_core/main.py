@@ -4,12 +4,13 @@ from typing import Annotated
 from uuid import UUID
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from jarvis_core.agents import agent_catalog
-from jarvis_core.approval_api import router as approval_router
+from jarvis_core.approval_api import _principal, router as approval_router
+from jarvis_core.approvals import ApprovalStore
 from jarvis_core.audit import AuditLog
 from jarvis_core.capabilities import build_core_registry
 from jarvis_core.config import settings
@@ -41,7 +42,13 @@ audit_log = AuditLog(settings.audit_db_path)
 orchestrator = TaskOrchestrator(settings.task_db_path, audit_log)
 memory_store = build_memory_store(settings.memory_db_path, settings.database_url)
 voice_transcriber = VoiceTranscriber(model_size=settings.voice_model_size)
-tool_registry = build_core_registry(memory_store, audit_log)
+approval_store = ApprovalStore(settings.approval_db_path)
+tool_registry = build_core_registry(
+    memory_store,
+    audit_log,
+    approval_store,
+    emergency_stop_path="./data/EMERGENCY_STOP",
+)
 
 
 @app.get("/health", tags=["system"])
@@ -95,6 +102,29 @@ async def transcribe_voice(request: Request) -> dict[str, object]:
 @app.get("/v1/audit/verify", tags=["security"])
 async def verify_audit_log() -> dict[str, object]:
     return audit_log.verify()
+
+
+@app.get("/v1/emergency-stop", tags=["security"])
+async def emergency_stop_status(
+    principal: Annotated[str, Depends(_principal)],
+) -> dict[str, object]:
+    return {"active": tool_registry.emergency_stopped, "principal": principal}
+
+
+@app.post("/v1/emergency-stop", tags=["security"])
+async def activate_emergency_stop(
+    principal: Annotated[str, Depends(_principal)],
+) -> dict[str, object]:
+    tool_registry.set_emergency_stop(True, principal)
+    return {"active": True}
+
+
+@app.delete("/v1/emergency-stop", tags=["security"])
+async def release_emergency_stop(
+    principal: Annotated[str, Depends(_principal)],
+) -> dict[str, object]:
+    tool_registry.set_emergency_stop(False, principal)
+    return {"active": False}
 
 
 @app.get("/v1/agents", tags=["agents"])
@@ -171,7 +201,13 @@ async def read_system_health() -> dict[str, object]:
 @app.post("/v1/tools/{tool_name}/invoke", tags=["tools"])
 async def invoke_tool(tool_name: str, request: ToolInvokeRequest) -> dict[str, object]:
     try:
-        return tool_registry.invoke(tool_name, request.arguments)
+        return tool_registry.invoke(
+            tool_name,
+            request.arguments,
+            approval_id=request.approval_id,
+            target=request.target,
+            rationale=request.rationale,
+        )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except PermissionError as exc:
