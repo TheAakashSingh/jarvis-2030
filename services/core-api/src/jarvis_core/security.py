@@ -16,6 +16,7 @@ OBSERVE_ALLOWLIST = {
     "system.metrics",
     "filesystem.list",
     "filesystem.read",
+    "memory.search",
 }
 
 

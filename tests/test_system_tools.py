@@ -8,7 +8,8 @@ client = TestClient(app)
 def test_system_tool_is_registered() -> None:
     response = client.get("/v1/tools")
     assert response.status_code == 200
-    assert response.json()["tools"][0]["name"] == "system.health"
+    names = {tool["name"] for tool in response.json()["tools"]}
+    assert "system.health" in names
 
 
 def test_system_health_returns_read_only_metrics() -> None:
