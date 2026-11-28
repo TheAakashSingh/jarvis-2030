@@ -18,7 +18,8 @@ The product decisions are locked in [Final Architecture](FINAL_ARCHITECTURE.md):
 - [x] Idempotent task intake and persisted deadline/runtime/step budget metadata
 - [x] Local hash-chained audit event store for task and tool lifecycle events
 - [ ] Enforced task transition service, runtime budget enforcement and durable worker queue
-- [ ] Retry, cancellation propagation and emergency stop
+- [ ] Retry and cancellation propagation to workers
+- [x] Local emergency stop for non-observe capability execution
 
 ## M2 — Memory and data governance
 - [x] SQLite memory with source, confidence and retention metadata
