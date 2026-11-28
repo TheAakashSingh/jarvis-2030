@@ -7,7 +7,10 @@ from jarvis_core.memory import MemoryCreate
 from jarvis_core.storage import SQLAlchemyMemoryStore
 
 DATABASE_URL = os.getenv("JARVIS_DATABASE_URL")
-pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="PostgreSQL integration URL not configured")
+pytestmark = pytest.mark.skipif(
+    not DATABASE_URL,
+    reason="PostgreSQL integration URL not configured",
+)
 
 
 def test_live_postgres_memory_create_search_export_delete():
