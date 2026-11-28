@@ -1,6 +1,6 @@
 """Mandatory bearer authentication, principals and abuse throttling.
 
-Design (see docs/adr/0002-mandatory-auth.md):
+Design (see docs/adr/0002-mandatory-authentication-and-principals.md):
 
 * Every route is protected by default through an app-level dependency; only paths
   listed in ``PUBLIC_ROUTE_PATHS`` are exempt, so a forgotten decorator fails closed.
@@ -15,7 +15,6 @@ import hmac
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Annotated, NoReturn
-from urllib.parse import urlsplit
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -23,11 +22,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jarvis_core.audit import AuditLog
 from jarvis_core.config import settings
 from jarvis_core.ratelimit import SlidingWindowLimiter
-from jarvis_core.sessions import CSRF_HEADER, SESSION_COOKIE, Session, SessionStore
 
-PUBLIC_ROUTE_PATHS = frozenset({"/health", "/v1/session/login"})
-SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-SESSION_PROBE_PATH = "/v1/session"
+PUBLIC_ROUTE_PATHS = frozenset({"/health"})
 ANONYMOUS = "anonymous"
 
 _bearer = HTTPBearer(auto_error=False)
@@ -57,15 +53,9 @@ def _limiters() -> _Limiters:
     )
 
 
-@lru_cache(maxsize=1)
-def session_store() -> SessionStore:
-    return SessionStore(settings.session_idle_seconds, settings.session_absolute_seconds)
-
-
 def reset_limiters() -> None:
-    """Rebuild limiter and session state from current settings (used by tests)."""
+    """Rebuild limiter state from current settings (used by tests)."""
     _limiters.cache_clear()
-    session_store.cache_clear()
 
 
 @lru_cache(maxsize=4)
@@ -132,7 +122,7 @@ def require_caller(
             )
         raise _reject_throttled(blocked.retry_after_seconds, "Too many failed authentications")
 
-    caller = _caller_from_credentials(request, credentials)
+    caller = _caller_from_credentials(credentials)
     if caller is None:
         _fail_authentication(request, limiters, client, credentials is not None)
 
@@ -151,53 +141,21 @@ def require_caller(
     return caller
 
 
-def _caller_from_credentials(
-    request: Request, credentials: HTTPAuthorizationCredentials | None
-) -> Caller | None:
-    """Resolve a bearer token or, failing that, a browser session cookie."""
-    if credentials is not None:
-        supplied = credentials.credentials
-        if credentials.scheme.lower() == "bearer":
-            if _matches(supplied, settings.admin_token):
-                return Caller(settings.admin_principal, True)
-            if _matches(supplied, settings.api_token):
-                return Caller(settings.api_principal, False)
+def _caller_from_credentials(credentials: HTTPAuthorizationCredentials | None) -> Caller | None:
+    """Resolve a bearer token to a caller, or None when it matches neither token."""
+    if credentials is None or credentials.scheme.lower() != "bearer":
         return None
-    cookie = request.cookies.get(SESSION_COOKIE)
-    if not cookie:
-        return None
-    session = session_store().lookup(cookie)
-    if session is None:
-        return None
-    if request.method not in SAFE_METHODS:
-        _enforce_csrf(request, session)
-    request.state.session = session
-    return Caller(session.principal, session.is_admin)
-
-
-def _enforce_csrf(request: Request, session: Session) -> None:
-    origin = request.headers.get("origin")
-    host = request.headers.get("host", "")
-    valid_origin = origin is None or urlsplit(origin).netloc == host
-    if not valid_origin or not session_store().csrf_valid(
-        session, request.headers.get(CSRF_HEADER)
-    ):
-        _audit(
-            "csrf.rejected",
-            session.principal,
-            request.url.path,
-            {"method": request.method, "origin_ok": valid_origin},
-        )
-        raise HTTPException(status_code=403, detail="CSRF validation failed")
+    supplied = credentials.credentials
+    if _matches(supplied, settings.admin_token):
+        return Caller(settings.admin_principal, True)
+    if _matches(supplied, settings.api_token):
+        return Caller(settings.api_principal, False)
+    return None
 
 
 def _fail_authentication(
     request: Request, limiters: "_Limiters", client: str, supplied_credentials: bool
 ) -> NoReturn:
-    if not supplied_credentials and request.url.path == SESSION_PROBE_PATH:
-        # The dashboard asks "am I signed in?" on every page load; that probe is not an
-        # attack and must not lock a legitimate user out of signing in.
-        raise _unauthorized("Bearer authentication required")
     failure = limiters.failures.hit(client)
     if failure.allowed:
         _audit(
@@ -212,22 +170,6 @@ def _fail_authentication(
     if failure.first_rejection:
         _audit("auth.throttled", ANONYMOUS, client, {"limit": settings.auth_failure_limit})
     raise _reject_throttled(failure.retry_after_seconds, "Too many failed authentications")
-
-
-def authenticate_login(request: Request, token: str) -> Caller:
-    """Validate a bearer token submitted to the login endpoint, with failure throttling."""
-    limiters = _limiters()
-    client = _client_address(request)
-    blocked = limiters.failures.peek(client)
-    if not blocked.allowed:
-        raise _reject_throttled(blocked.retry_after_seconds, "Too many failed authentications")
-    caller = _caller_from_credentials(
-        request, HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
-    )
-    if caller is None:
-        _fail_authentication(request, limiters, client, True)
-    assert caller is not None
-    return caller
 
 
 def require_api_token(caller: Annotated[Caller, Depends(require_caller)]) -> str:

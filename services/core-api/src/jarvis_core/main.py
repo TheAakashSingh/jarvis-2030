@@ -24,12 +24,8 @@ from jarvis_core.approval_api import router as approval_router
 from jarvis_core.approvals import ApprovalStore
 from jarvis_core.audit import AuditLog
 from jarvis_core.auth import (
-    Caller,
-    authenticate_login,
     require_admin_token,
     require_api_token,
-    require_caller,
-    session_store,
 )
 from jarvis_core.config import settings
 from jarvis_core.conversation import (
@@ -90,7 +86,6 @@ from jarvis_core.schemas import (
 )
 from jarvis_core.security import ActionProposal, PermissionTier, evaluate_action
 from jarvis_core.semantic import run_evaluation, semantic_search
-from jarvis_core.sessions import SESSION_COOKIE
 from jarvis_core.system_tools import system_health
 from jarvis_core.taskstate import InvalidTransition, is_terminal
 from jarvis_core.tts import (
@@ -103,7 +98,6 @@ from jarvis_core.tts import (
 from jarvis_core.voice import InvalidAudio, VoiceDependencyMissing, VoiceTranscriber
 from jarvis_core.voice_session import VoiceSessionError, VoiceSessionManager
 from jarvis_core.wakeword import WakeWordUnavailable, build_wake_detector
-from jarvis_core.webheaders import SecurityHeadersMiddleware
 from jarvis_core.worker_tools import build_evidence_store, sandbox_status
 
 Principal = Annotated[str, Depends(require_api_token)]
@@ -183,7 +177,6 @@ def _body_limit_for_path(path: str) -> int:
 
 
 app.add_middleware(RequestBodyLimitMiddleware, limit_for_path=_body_limit_for_path)
-app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(TraceMetricsMiddleware)  # outermost: measures everything, incl. 401/413/429
 install_log_correlation()
 app.include_router(approval_router)
@@ -516,57 +509,6 @@ async def transcribe_voice(request: Request, principal: Principal) -> dict[str, 
     return result
 
 
-class LoginRequest(BaseModel):
-    token: str = Field(min_length=1, max_length=512)
-
-
-def _session_view(principal: str, is_admin: bool, csrf_token: str | None) -> dict[str, object]:
-    return {"principal": principal, "is_admin": is_admin, "csrf_token": csrf_token}
-
-
-@app.post("/v1/session/login", tags=["session"])
-async def session_login(
-    body: LoginRequest, request: Request, response: Response
-) -> dict[str, object]:
-    """Exchange a bearer token for an HttpOnly session cookie and a CSRF token."""
-    caller = authenticate_login(request, body.token)
-    session_id, session = session_store().create(caller.principal, caller.is_admin)
-    response.set_cookie(
-        SESSION_COOKIE,
-        session_id,
-        httponly=True,
-        samesite="strict",
-        secure=settings.session_cookie_secure,
-        max_age=settings.session_absolute_seconds,
-        path="/",
-    )
-    audit_log.append(
-        "session.created", caller.principal, "browser", {"is_admin": caller.is_admin}
-    )
-    return _session_view(caller.principal, caller.is_admin, session.csrf_token)
-
-
-@app.get("/v1/session", tags=["session"])
-async def session_info(
-    request: Request, caller: Annotated[Caller, Depends(require_caller)]
-) -> dict[str, object]:
-    session = getattr(request.state, "session", None)
-    csrf = session.csrf_token if session else None
-    return _session_view(caller.principal, caller.is_admin, csrf)
-
-
-@app.post("/v1/session/logout", tags=["session"])
-async def session_logout(
-    request: Request, response: Response, principal: Principal
-) -> dict[str, object]:
-    cookie = request.cookies.get(SESSION_COOKIE)
-    ended = bool(cookie) and session_store().destroy(cookie or "")
-    response.delete_cookie(SESSION_COOKIE, path="/")
-    if ended:
-        audit_log.append("session.ended", principal, "browser")
-    return {"logged_out": ended}
-
-
 @app.get("/v1/audit/events", tags=["security"])
 async def list_audit_events(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
@@ -754,11 +696,6 @@ async def effective_settings() -> dict[str, object]:
             "long_term_ttl_seconds": settings.memory_long_term_ttl_seconds,
             "encryption_configured": bool(settings.memory_encryption_key),
             "semantic_retrieval": state.semantic_enabled,
-        },
-        "session": {
-            "idle_seconds": settings.session_idle_seconds,
-            "absolute_seconds": settings.session_absolute_seconds,
-            "secure_cookie": settings.session_cookie_secure,
         },
         "sandbox": {
             "enabled": settings.sandbox_enabled,

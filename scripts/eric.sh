@@ -12,7 +12,7 @@ LOG_DIR="$PWD/data/logs"
 mkdir -p "$LOG_DIR"
 
 relay_up() { curl -s -m 2 -o /dev/null "http://127.0.0.1:$PORT/"; [[ $? -eq 0 ]]; }
-app_up() { pgrep -f "Jarvis.AppImage" >/dev/null; }
+app_up() { pgrep -x jarvis >/dev/null; }
 
 status() {
   if relay_up; then echo "relay:  running on 127.0.0.1:$PORT"; else echo "relay:  stopped"; fi
@@ -34,7 +34,8 @@ start() {
 }
 
 stop() {
-  pkill -f "Jarvis.AppImage" 2>/dev/null || true
+  pkill -x jarvis 2>/dev/null || true
+  pkill -f "jarvis-voice" 2>/dev/null || true
   pkill -f "jarvis-node" 2>/dev/null || true
   pkill -f "scripts/gemini_relay.py" 2>/dev/null || true
   sleep 2
