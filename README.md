@@ -22,7 +22,7 @@ pytest
 uvicorn jarvis_core.main:app --reload --app-dir services/core-api/src
 ```
 
-Python 3.12 is recommended; CI covers 3.11 and 3.12.
+Python 3.12 is recommended; CI covers 3.11 and 3.12, a live PostgreSQL migration/persistence integration job, and a Docker image build.
 
 ## Architecture
 
@@ -30,7 +30,7 @@ Python 3.12 is recommended; CI covers 3.11 and 3.12.
 - **Web interface:** local dashboard for task intake, status, registered tools and memory search/creation. It is served by the API when `apps/web` is present.
 - **LangGraph:** stateful workflow engine; every tool call returns through JARVIS policy.
 - **MCP:** standard protocol adapter exposing only JARVIS-registered capabilities.
-- **Approval store:** token-authenticated issuance and consumption (`JARVIS_ADMIN_TOKEN`), one-time expiry-bound records tied to the exact action proposal, and registry-side atomic consumption. The admin token is a single trusted principal, not a multi-user identity system.
+- **Approval store:** token-authenticated issuance and consumption (`JARVIS_ADMIN_TOKEN`), one-time expiry-bound records tied to the exact action proposal, including canonical invocation arguments, and registry-side atomic consumption. The admin token is a single trusted principal, not a multi-user identity system.
 - **Emergency stop:** authenticated `GET/POST/DELETE /v1/emergency-stop` controls a persisted local stop marker; it blocks non-observe capability execution.
 - **Audit log:** local append-only, hash-chained task and tool events; integrity can be checked with `GET /v1/audit/verify`.
 - **Memory:** SQLite local mode by default; optional SQLAlchemy PostgreSQL backend selected with `JARVIS_DATABASE_URL`. Apply schema changes using `alembic upgrade head`.
@@ -62,7 +62,7 @@ Run the MCP stdio adapter separately with `jarvis-mcp`. Optional local model: `o
 
 ## Safety and deployment
 
-Only `system.health` and bounded `memory.search` are registered initially. There is no arbitrary shell, filesystem write, browser action, coding execution or deployment capability. The API binds to localhost by default. Do not expose it publicly without authentication, authorization, TLS, rate limiting, secret management and audit hardening.
+Only `system.health` and bounded `memory.search` are registered initially. The registry rejects observe-tier tools that are not explicitly allowlisted or are not marked read-only. Approval digests include the requested arguments so a changed payload cannot reuse an approval. There is no arbitrary shell, filesystem write, browser action, coding execution or deployment capability. The API binds to localhost by default. Do not expose it publicly without authentication, authorization, TLS, rate limiting, secret management and audit hardening.
 
 Task intake supports idempotency keys and stores deadlines and runtime/step budget metadata, but those budgets are not enforced until worker execution is enabled. SQLite task, approval and audit persistence are local single-node foundations, not a distributed queue or production identity system. Approval issuance and emergency-stop controls require `JARVIS_ADMIN_TOKEN`; set it only in the local environment or a secret manager. General task, memory, model and tool API routes are still unauthenticated, so keep the API bound to loopback. The emergency-stop marker is local to one host. No sensitive production tool is registered yet, and task runtime/step budgets remain metadata until worker execution is implemented.
 
