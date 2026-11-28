@@ -1,9 +1,13 @@
 import hashlib
 import json
+import os
+from pathlib import Path
+from uuid import UUID
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from jarvis_core.approvals import ApprovalStore
 from jarvis_core.audit import AuditLog
 from jarvis_core.memory import SQLiteMemoryStore
 from jarvis_core.security import ActionProposal, PermissionTier, evaluate_action
@@ -25,9 +29,28 @@ class ToolSpec:
 class ToolRegistry:
     """JARVIS-owned capability registry. Every invocation passes through policy."""
 
-    def __init__(self, audit_log: AuditLog | None = None) -> None:
+    def __init__(
+        self,
+        audit_log: AuditLog | None = None,
+        approval_store: ApprovalStore | None = None,
+        emergency_stop_path: str = "./data/EMERGENCY_STOP",
+    ) -> None:
         self._tools: dict[str, ToolSpec] = {}
         self._audit_log = audit_log
+        self._approval_store = approval_store
+        self._emergency_stop_path = Path(emergency_stop_path)
+
+    @property
+    def emergency_stopped(self) -> bool:
+        return self._emergency_stop_path.exists() or os.getenv("JARVIS_EMERGENCY_STOP", "").lower() in {"1", "true", "yes", "on"}
+
+    def set_emergency_stop(self, enabled: bool, actor: str) -> None:
+        if enabled:
+            self._emergency_stop_path.parent.mkdir(parents=True, exist_ok=True)
+            self._emergency_stop_path.write_text("Emergency stop activated", encoding="utf-8")
+        else:
+            self._emergency_stop_path.unlink(missing_ok=True)
+        self._audit("emergency_stop.activated" if enabled else "emergency_stop.released", actor, {"enabled": enabled})
 
     def _audit(
         self, event_type: str, name: str, details: dict[str, Any] | None = None
@@ -54,30 +77,51 @@ class ToolRegistry:
             for spec in sorted(self._tools.values(), key=lambda item: item.name)
         ]
 
-    def invoke(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+    def invoke(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+        approval_id: UUID | None = None,
+        target: str = "jarvis-local-runtime",
+        rationale: str = "Invocation requested through the JARVIS capability registry",
+    ) -> dict[str, Any]:
         spec = self._tools.get(name)
         if spec is None:
             self._audit("tool.unknown", name)
             raise KeyError(f"Unknown tool: {name}")
+        if self.emergency_stopped and spec.tier != PermissionTier.OBSERVE:
+            self._audit("tool.emergency_stop_denied", name)
+            raise PermissionError("JARVIS emergency stop is active")
         payload = arguments or {}
         encoded = json.dumps(
             payload, sort_keys=True, separators=(",", ":"), default=str
         ).encode("utf-8")
         arguments_digest = hashlib.sha256(encoded).hexdigest()
-        decision = evaluate_action(
-            ActionProposal(
-                tool_name=spec.name,
-                tier=spec.tier,
-                target="jarvis-local-runtime",
-                rationale="Invocation requested through the JARVIS capability registry",
-            )
+        action = ActionProposal(
+            tool_name=spec.name,
+            tier=spec.tier,
+            target=target,
+            rationale=rationale,
         )
+        decision = evaluate_action(action)
         if not decision.allowed:
-            self._audit(
-                "tool.denied", spec.name,
-                {"arguments_sha256": arguments_digest, "reason": decision.reason},
+            approved = (
+                approval_id is not None
+                and self._approval_store is not None
+                and self._approval_store.consume(approval_id, action)
             )
-            raise PermissionError(decision.reason)
+            if not approved:
+                self._audit(
+                    "tool.denied", spec.name,
+                    {"arguments_sha256": arguments_digest, "reason": decision.reason},
+                )
+                raise PermissionError(decision.reason)
+            decision.allowed = True
+            decision.reason = "Exact one-time approval consumed"
+            self._audit(
+                "tool.approval_consumed", spec.name,
+                {"approval_id": str(approval_id), "arguments_sha256": arguments_digest},
+            )
         try:
             result = spec.handler(payload)
         except Exception as exc:
@@ -98,9 +142,12 @@ class ToolRegistry:
 
 
 def build_core_registry(
-    memory_store: SQLiteMemoryStore, audit_log: AuditLog | None = None
+    memory_store: SQLiteMemoryStore,
+    audit_log: AuditLog | None = None,
+    approval_store: ApprovalStore | None = None,
+    emergency_stop_path: str = "./data/EMERGENCY_STOP",
 ) -> ToolRegistry:
-    registry = ToolRegistry(audit_log)
+    registry = ToolRegistry(audit_log, approval_store, emergency_stop_path)
 
     def health_handler(arguments: dict[str, Any]) -> dict[str, Any]:
         if arguments:
