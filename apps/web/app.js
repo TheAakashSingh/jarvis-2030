@@ -1,10 +1,23 @@
 const $ = (selector) => document.querySelector(selector);
 const text = (element, value) => { element.textContent = value ?? ""; };
-const api = async (path, options = {}) => {
-  const response = await fetch(path, {
-    ...options,
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-  });
+let authPromptPromise;
+const api = async (path, options = {}, retry = true) => {
+  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  const token = sessionStorage.getItem("jarvis_api_token");
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const response = await fetch(path, { ...options, headers });
+  if (response.status === 401 && retry) {
+    if (!authPromptPromise) {
+      authPromptPromise = Promise.resolve(window.prompt("Enter your JARVIS API token (stored for this tab only):"))
+        .then((value) => {
+          if (value) sessionStorage.setItem("jarvis_api_token", value);
+          return value;
+        })
+        .finally(() => { authPromptPromise = null; });
+    }
+    const entered = await authPromptPromise;
+    if (entered) return api(path, options, false);
+  }
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(body.detail || `Request failed (${response.status})`);
   return body;
@@ -40,8 +53,7 @@ async function refreshStatus() {
   const toolList = $("#tools-list");
   toolList.replaceChildren();
   tools.tools.forEach((tool) => toolList.append(makeItem(
-    tool.name,
-    `${tool.description} · ${tool.permission_tier}`,
+    tool.name, `${tool.description} · ${tool.permission_tier}`,
     tool.read_only ? "READ ONLY" : "WRITE",
   )));
   const taskList = $("#tasks-list");
