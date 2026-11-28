@@ -64,7 +64,6 @@ class WorkerTaskRequest(BaseModel):
 class WorkerFailureRequest(BaseModel):
     worker_id: str = Field(min_length=1, max_length=128)
     error_code: str = Field(min_length=1, max_length=80)
-    retryable: bool = False
 
 
 class ToolInvokeRequest(BaseModel):
