@@ -1,11 +1,11 @@
 import hashlib
 import json
 import os
-from pathlib import Path
-from uuid import UUID
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from jarvis_core.approvals import ApprovalStore
 from jarvis_core.audit import AuditLog
@@ -42,7 +42,10 @@ class ToolRegistry:
 
     @property
     def emergency_stopped(self) -> bool:
-        return self._emergency_stop_path.exists() or os.getenv("JARVIS_EMERGENCY_STOP", "").lower() in {"1", "true", "yes", "on"}
+        env_value = os.getenv("JARVIS_EMERGENCY_STOP", "").lower()
+        return self._emergency_stop_path.exists() or env_value in {
+            "1", "true", "yes", "on"
+        }
 
     def set_emergency_stop(self, enabled: bool, actor: str) -> None:
         if enabled:
@@ -50,7 +53,8 @@ class ToolRegistry:
             self._emergency_stop_path.write_text("Emergency stop activated", encoding="utf-8")
         else:
             self._emergency_stop_path.unlink(missing_ok=True)
-        self._audit("emergency_stop.activated" if enabled else "emergency_stop.released", actor, {"enabled": enabled})
+        event = "emergency_stop.activated" if enabled else "emergency_stop.released"
+        self._audit(event, actor, {"enabled": enabled})
 
     def _audit(
         self, event_type: str, name: str, details: dict[str, Any] | None = None
