@@ -57,14 +57,17 @@ Python 3.12 is recommended; CI covers 3.11 and 3.12, a live PostgreSQL migration
 - `GET /v1/tools` — registered tool schemas.
 - `POST /v1/tools/{tool_name}/invoke` — policy-gated capability invocation.
 - `POST /v1/supervisor/execute` — one explicit tool through LangGraph and JARVIS policy.
-- `POST /v1/tasks` — durable planning intake; does not dispatch workers.
+- `POST /v1/tasks` — durable task intake into a SQLite-backed single-node queue.
 - `GET /v1/tasks` and `GET /v1/tasks/{id}` — list and retrieve persisted tasks.
-- `POST /v1/tasks/{id}/cancel` — cancel an undispatched task.
+- `POST /v1/tasks/{id}/cancel` — revoke queued or running task leases.
+- `POST /v1/worker/claim` — admin-authenticated worker claims one queued task.
+- `POST /v1/worker/{id}/heartbeat` — renew a lease and record one bounded progress step.
+- `POST /v1/worker/{id}/complete` and `/fail` — finish a task while holding its valid lease.
 - `POST /v1/policy/evaluate` — evaluate a permission proposal.
 - `POST /v1/models/ollama/generate` — local Ollama generation.
 - `POST /v1/voice/transcribe` — bounded 16 kHz mono PCM WAV transcription.
 - `POST /v1/memory` and `GET /v1/memory` — local memory.
 
-Task intake supports idempotency keys and stores deadlines and runtime/step budget metadata, but those budgets are not enforced until worker execution is enabled. SQLite task, approval and audit persistence are local single-node foundations, not a distributed queue or production identity system. No sensitive production tool is registered yet.
+Task intake supports idempotency keys. The local queue now supports atomic claims, worker leases, lease recovery, deadline/runtime/step-budget enforcement, heartbeat and cancellation revocation. This is a SQLite-backed single-node worker protocol: it does not yet launch a worker process or execute user goals. Worker endpoints use the shared admin bearer token; per-worker credentials, mTLS, distributed queueing and sandboxed handlers remain future work. No sensitive production tool is registered yet.
 
 See [Integration Status](docs/INTEGRATION_STATUS.md), [Security](docs/SECURITY.md), [Threat Model](docs/THREAT_MODEL.md), [Upstream Adoption Plan](docs/UPSTREAM_ADOPTION_PLAN.md) and [Roadmap](docs/ROADMAP.md).

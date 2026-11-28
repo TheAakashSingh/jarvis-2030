@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class TaskStatus(StrEnum):
@@ -24,6 +24,13 @@ class TaskRequest(BaseModel):
     max_runtime_seconds: int = Field(default=300, ge=1, le=86400)
     max_steps: int = Field(default=20, ge=1, le=1000)
 
+    @field_validator("deadline_at")
+    @classmethod
+    def deadline_must_be_timezone_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            raise ValueError("deadline_at must include a timezone")
+        return value
+
 
 class TaskRecord(BaseModel):
     id: UUID = Field(default_factory=uuid4)
@@ -37,6 +44,26 @@ class TaskRecord(BaseModel):
     deadline_at: datetime | None = None
     max_runtime_seconds: int = 300
     max_steps: int = 20
+    worker_id: str | None = None
+    lease_expires_at: datetime | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    steps_completed: int = 0
+
+
+class WorkerClaimRequest(BaseModel):
+    worker_id: str = Field(min_length=1, max_length=128)
+    lease_seconds: int = Field(default=30, ge=5, le=300)
+
+
+class WorkerTaskRequest(BaseModel):
+    worker_id: str = Field(min_length=1, max_length=128)
+    lease_seconds: int = Field(default=30, ge=5, le=300)
+
+
+class WorkerFailureRequest(BaseModel):
+    worker_id: str = Field(min_length=1, max_length=128)
+    error_code: str = Field(min_length=1, max_length=80)
 
 
 class ToolInvokeRequest(BaseModel):

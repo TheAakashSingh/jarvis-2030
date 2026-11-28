@@ -26,6 +26,9 @@ from jarvis_core.schemas import (
     TaskRecord,
     TaskRequest,
     ToolInvokeRequest,
+    WorkerClaimRequest,
+    WorkerFailureRequest,
+    WorkerTaskRequest,
 )
 from jarvis_core.security import ActionProposal, PermissionTier, evaluate_action
 from jarvis_core.system_tools import system_health
@@ -177,6 +180,62 @@ async def submit_task(request: TaskRequest) -> TaskRecord:
             )
         )
     except IdempotencyConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/v1/worker/claim", response_model=TaskRecord | None, tags=["workers"])
+async def worker_claim(
+    request: WorkerClaimRequest,
+    principal: Annotated[str, Depends(_principal)],
+) -> TaskRecord | None:
+    return orchestrator.claim_next(request.worker_id, request.lease_seconds)
+
+
+@app.post("/v1/worker/{task_id}/heartbeat", response_model=TaskRecord, tags=["workers"])
+async def worker_heartbeat(
+    task_id: UUID,
+    request: WorkerTaskRequest,
+    principal: Annotated[str, Depends(_principal)],
+) -> TaskRecord:
+    try:
+        return orchestrator.heartbeat(task_id, request.worker_id, request.lease_seconds)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/v1/worker/{task_id}/complete", response_model=TaskRecord, tags=["workers"])
+async def worker_complete(
+    task_id: UUID,
+    request: WorkerTaskRequest,
+    principal: Annotated[str, Depends(_principal)],
+) -> TaskRecord:
+    try:
+        return orchestrator.finish(task_id, request.worker_id, succeeded=True)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/v1/worker/{task_id}/fail", response_model=TaskRecord, tags=["workers"])
+async def worker_fail(
+    task_id: UUID,
+    request: WorkerFailureRequest,
+    principal: Annotated[str, Depends(_principal)],
+) -> TaskRecord:
+    try:
+        return orchestrator.finish(
+            task_id, request.worker_id, succeeded=False, error_code=request.error_code
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except TimeoutError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 

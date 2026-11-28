@@ -38,10 +38,18 @@ Updated: 2026-11-28
 - Unit tests cover API authentication configuration and unauthorized/authorized requests.
 - No sensitive production capability is registered yet.
 
+## Worker protocol details
+
+- SQLite atomic claim of queued tasks and expired-lease recovery.
+- Admin-authenticated claim, heartbeat, complete and fail endpoints.
+- Worker ownership checks, lease expiry, timezone-aware deadlines, maximum runtime and step budget checks.
+- Cancellation revokes active leases; a cancelled worker cannot subsequently complete the task.
+- This protocol does not spawn workers or execute goals. Worker IDs are labels under one shared admin credential, not cryptographic worker identities.
+
 ## Not yet implemented
 
 - Per-user identity, role-based authorization and user-scoped data isolation.
-- Worker-backed task transitions, runtime budget enforcement and durable distributed queue.
+- Actual worker process/handler runtime, sandbox isolation, per-worker identity, runtime process termination and durable distributed queue.
 - Encrypted memory, semantic retrieval and retention enforcement across derived indexes.
 - Wake-word runtime, microphone capture, TTS and complete voice conversation loop.
 - Tauri desktop shell, screen capture and computer-use permissions.
