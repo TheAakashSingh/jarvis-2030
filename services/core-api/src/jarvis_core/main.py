@@ -1,8 +1,11 @@
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Annotated
 from uuid import UUID
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
+from starlette.concurrency import run_in_threadpool
 
 from jarvis_core.agents import agent_catalog
 from jarvis_core.audit import AuditLog
@@ -20,6 +23,7 @@ from jarvis_core.schemas import (
 )
 from jarvis_core.security import ActionProposal, PermissionTier, evaluate_action
 from jarvis_core.system_tools import system_health
+from jarvis_core.voice import InvalidAudio, VoiceDependencyMissing, VoiceTranscriber
 
 app = FastAPI(
     title="JARVIS 2030 Core API",
@@ -32,6 +36,7 @@ app = FastAPI(
 audit_log = AuditLog(settings.audit_db_path)
 orchestrator = TaskOrchestrator(settings.task_db_path, audit_log)
 memory_store = build_memory_store(settings.memory_db_path, settings.database_url)
+voice_transcriber = VoiceTranscriber(model_size=settings.voice_model_size)
 tool_registry = build_core_registry(memory_store, audit_log)
 
 
@@ -47,6 +52,40 @@ async def system_info() -> dict[str, str]:
         "stage": "audited-control-plane",
         "execution": "policy_gated_read_only_tools",
     }
+
+
+@app.post("/v1/voice/transcribe", tags=["voice"])
+async def transcribe_voice(request: Request) -> dict[str, object]:
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].lower()
+    if content_type not in {"audio/wav", "audio/x-wav"}:
+        raise HTTPException(status_code=415, detail="Send audio as audio/wav")
+    payload = await request.body()
+    if not payload:
+        raise HTTPException(status_code=400, detail="Audio body is empty")
+    if len(payload) > 5_000_000:
+        raise HTTPException(status_code=413, detail="WAV payload exceeds 5 MB")
+
+    temporary_path: Path | None = None
+    try:
+        with NamedTemporaryFile(suffix=".wav", delete=False) as temporary_file:
+            temporary_file.write(payload)
+            temporary_path = Path(temporary_file.name)
+        result = await run_in_threadpool(voice_transcriber.transcribe_file, temporary_path)
+    except VoiceDependencyMissing as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except InvalidAudio as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+    audit_log.append(
+        "voice.transcribed",
+        "local-user",
+        "speech-input",
+        {"language": result["language"], "text_length": len(result["text"])},
+    )
+    return result
 
 
 @app.get("/v1/audit/verify", tags=["security"])

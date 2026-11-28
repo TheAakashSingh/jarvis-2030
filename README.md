@@ -34,7 +34,7 @@ Python 3.12 is recommended; CI covers 3.11 and 3.12.
 - **Memory:** SQLite local mode by default; optional SQLAlchemy PostgreSQL backend selected with `JARVIS_DATABASE_URL`. Apply schema changes using `alembic upgrade head`.
 - **OpenHands:** vendored coding-worker source; isolated Agent Server adapter is not enabled.
 - **Browser Use:** vendored browser-worker source; dedicated profile and domain/approval policy are not enabled.
-- **Voice:** openWakeWord and faster-whisper source; audio runtime and TTS are not enabled.
+- **Voice:** bounded WAV transcription adapter uses optional faster-whisper on CPU; microphone capture, wake-word runtime and TTS are not enabled.
 - **Ollama:** optional local model runtime; runtime availability must be checked on the host.
 
 ## API
@@ -51,6 +51,7 @@ Python 3.12 is recommended; CI covers 3.11 and 3.12.
 - `POST /v1/tasks/{id}/cancel` — cancel an undispatched task.
 - `POST /v1/policy/evaluate` — evaluate a permission proposal.
 - `POST /v1/models/ollama/generate` — local Ollama generation.
+- `POST /v1/voice/transcribe` — bounded 16 kHz mono PCM WAV transcription; install `.[voice]` to enable faster-whisper.
 - `POST /v1/memory` and `GET /v1/memory` — local memory.
 
 Run the MCP stdio adapter separately with `jarvis-mcp`. Optional local model: `ollama serve`, then `ollama pull qwen2.5:3b`.

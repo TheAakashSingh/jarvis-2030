@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     workspace: str = "/workspace"
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen2.5:3b"
+    voice_model_size: str = "base"
     database_url: str | None = None
     memory_db_path: str = "./data/jarvis.db"
     task_db_path: str = "./data/tasks.db"

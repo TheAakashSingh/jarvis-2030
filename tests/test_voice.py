@@ -65,3 +65,42 @@ def test_validate_wav_rejects_non_wav_payload(tmp_path):
 
     with pytest.raises(InvalidAudio, match="valid WAV"):
         validate_wav(audio_path)
+
+
+def test_voice_transcription_endpoint_accepts_wav(monkeypatch, tmp_path):
+    import io
+    from fastapi.testclient import TestClient
+
+    from jarvis_core import main
+    from jarvis_core.voice import VoiceTranscriber
+
+    audio_buffer = io.BytesIO()
+    with wave.open(audio_buffer, "wb") as audio:
+        audio.setnchannels(1)
+        audio.setframerate(16000)
+        audio.setsampwidth(2)
+        audio.writeframes(b"\x00" * 32000)
+
+    monkeypatch.setattr(main, "voice_transcriber", VoiceTranscriber(model=FakeModel()))
+    client = TestClient(main.app)
+    response = client.post(
+        "/v1/voice/transcribe",
+        content=audio_buffer.getvalue(),
+        headers={"content-type": "audio/wav"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["text"] == "नमस्ते दोस्त"
+
+
+def test_voice_transcription_endpoint_rejects_wrong_content_type():
+    from fastapi.testclient import TestClient
+
+    from jarvis_core.main import app
+
+    response = TestClient(app).post(
+        "/v1/voice/transcribe",
+        content=b"not wav",
+        headers={"content-type": "application/octet-stream"},
+    )
+    assert response.status_code == 415
