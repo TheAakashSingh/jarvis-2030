@@ -7,7 +7,7 @@ Updated: 2026-11-28
 | Component | Status | Evidence |
 |---|---|---|
 | FastAPI control plane | Implemented | Health, system, agents, tools, policy and memory endpoints |
-| JARVIS capability registry | Implemented (T0 only) | Typed registry; every invocation evaluated by JARVIS policy |
+| JARVIS capability registry | Implemented (T0 active; sensitive path tested) | Typed registry; sensitive invocation requires exact one-time approval consumption; no sensitive tools are registered in production yet |
 | System health | Integrated | Read-only CPU, memory, disk and platform tool |
 | Memory search | Integrated | Bounded SQLite text search registered as a read-only tool |
 | LangGraph | Integrated (bounded) | Supervisor graph invokes the JARVIS registry; it cannot bypass policy |
