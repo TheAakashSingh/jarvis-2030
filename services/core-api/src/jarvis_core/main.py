@@ -9,7 +9,7 @@ from jarvis_core.audit import AuditLog
 from jarvis_core.capabilities import build_core_registry
 from jarvis_core.config import settings
 from jarvis_core.langgraph_adapter import build_supervisor_graph
-from jarvis_core.memory import MemoryCreate, SQLiteMemoryStore
+from jarvis_core.memory import MemoryCreate, build_memory_store
 from jarvis_core.orchestration import IdempotencyConflict, TaskOrchestrator
 from jarvis_core.providers import ModelRequest, OllamaProvider
 from jarvis_core.schemas import (
@@ -23,7 +23,7 @@ from jarvis_core.system_tools import system_health
 
 app = FastAPI(
     title="JARVIS 2030 Core API",
-    version="0.7.0",
+    version="0.8.0",
     description=(
         "JARVIS control plane with durable task intake, hash-chained audit "
         "and policy-gated read-only capabilities."
@@ -31,7 +31,7 @@ app = FastAPI(
 )
 audit_log = AuditLog(settings.audit_db_path)
 orchestrator = TaskOrchestrator(settings.task_db_path, audit_log)
-memory_store = SQLiteMemoryStore(settings.memory_db_path)
+memory_store = build_memory_store(settings.memory_db_path, settings.database_url)
 tool_registry = build_core_registry(memory_store, audit_log)
 
 

@@ -80,3 +80,11 @@ class SQLiteMemoryStore:
             return [dict(row) for row in rows]
         finally:
             connection.close()
+
+
+def build_memory_store(database_path: str, database_url: str | None = None):
+    if database_url:
+        from jarvis_core.storage import SQLAlchemyMemoryStore
+
+        return SQLAlchemyMemoryStore(database_url)
+    return SQLiteMemoryStore(database_path)
