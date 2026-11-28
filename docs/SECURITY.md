@@ -24,7 +24,7 @@
 
 ## Authentication and attribution
 Authentication is mandatory ([ADR 0002](adr/0002-mandatory-authentication-and-principals.md)).
-- `JARVIS_API_TOKEN` (>= 32 chars) guards every `/v1` route; only `/health` is public. The
+- `JARVIS_API_TOKEN` (>= 32 chars) guards every `/v1` route; only `/health` and `/v1/session/login` are public. The
   service refuses to start without it, and a route-coverage test fails if any operation is
   reachable without credentials.
 - `JARVIS_ADMIN_TOKEN` (distinct, >= 32 chars) is additionally required for approvals,
@@ -34,6 +34,8 @@ Authentication is mandatory ([ADR 0002](adr/0002-mandatory-authentication-and-pr
 - Failed logins are throttled per client address; authenticated traffic is rate-limited per
   principal; request bodies are size-capped per route. All three emit audit events.
 - Limits are per process. A multi-replica deployment needs a shared limiter store.
+- Browser access uses HttpOnly SameSite=Strict session cookies with CSRF tokens and a strict
+  CSP ([ADR 0007](adr/0007-browser-sessions-and-csrf.md)); the page never stores the token.
 - Interactive docs and the OpenAPI schema are served only when `JARVIS_ENV=development`.
 
 ## Approval semantics

@@ -18,7 +18,7 @@ Run `scripts/verify.sh` before changing any status.
 | Req (blueprint) | Requirement | Status | Code | Tests / evidence |
 |---|---|---|---|---|
 | 10 P0 | Reproducible setup, lint, types, coverage, dependency scan | Done | `scripts/verify.sh`, `pyproject.toml`, `.github/workflows/ci.yml` | CI runs `scripts/verify.sh`; coverage floor in `[tool.coverage.report]` |
-| 10 P0 | ADRs | Done | `docs/adr/0001`-`0006` | n/a |
+| 10 P0 | ADRs | Done | `docs/adr/0001`-`0007` | n/a |
 | 10 P0 | Threat model + trust-boundary diagram | Done | `docs/THREAT_MODEL.md` | n/a |
 | 10 P0 | API versioning and compatibility rules | Done | ADR 0003, `tests/contracts/v1_operations.json` | `tests/test_api_contract.py` |
 | 10 P0 | Single-source version | Done | `jarvis_core/__init__.py` | OpenAPI version equals package metadata |
@@ -71,7 +71,11 @@ in the blueprint have passing tests.
 | 5.7 | Semantic retrieval behind a flag with evaluation gate | Partial | `semantic.py` | `test_hashing_embedder_*`, `test_semantic_endpoint_is_gated`; hashing embedder only, pgvector not integrated |
 | 7.8 | Schema migrations match models | Done | `migrations/versions/0002_*` | `tests/test_migrations.py` |
 | 5.8 | Voice (capture, wake word, streaming STT, TTS) | Partial | `voice.py` (WAV transcription only) | `test_voice.py` |
-| 5.9 | Dashboard (10 screens, sessions, CSRF) | Partial | `apps/web` | Minimal dashboard only |
+| 5.9 | Dashboard screens: chat, tasks, approvals, tools, memory, workers, audit, settings, emergency stop | Done | `apps/web/*`, `/v1/audit/events`, `/v1/workers`, `/v1/settings` | `tests/e2e/test_dashboard.py`, `test_web_session.py` |
+| 5.9 | HttpOnly session with CSRF, CSP, no token in page storage | Done | `sessions.py`, `auth.py`, `webheaders.py`, ADR 0007 | `test_web_session.py`, e2e login/CSRF tests |
+| 5.9 | Playwright end-to-end tests (login, task, approval, cancel, memory delete) | Done (system Chrome) | `tests/e2e/` | Needs Playwright + Chrome/Chromium; skipped otherwise |
+| 5.9 | Shared session store, SSO, multi-user roles | Missing | n/a | In-process sessions, two roles only |
+| 5.9 | Accessibility audit, responsive/mobile QA | Missing | n/a | Semantic HTML and focus styles only; no automated a11y run |
 | 5.10 | Desktop application | Missing | n/a | Phase 7 |
 | 5.11, 5.12 | Browser and coding workers | Missing | n/a | Phase 6 |
 | 5.13 | Remote worker fleet | Missing | n/a | Phase 8 |

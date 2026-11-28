@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     max_json_body_bytes: int = 1_000_000
     max_audio_body_bytes: int = 5_000_000
 
+    # Browser sessions (dashboard). Cookies are Secure when serving over HTTPS.
+    session_idle_seconds: int = 1800
+    session_absolute_seconds: int = 8 * 3600
+    session_cookie_secure: bool = False
+
     # Task runtime. The embedded worker is opt-in so tests and tooling never race it.
     local_worker_enabled: bool = False
     worker_id: str = "local-worker"
@@ -121,6 +126,8 @@ class Settings(BaseSettings):
             ("JARVIS_AUTH_FAILURE_WINDOW_SECONDS", self.auth_failure_window_seconds),
             ("JARVIS_MAX_JSON_BODY_BYTES", self.max_json_body_bytes),
             ("JARVIS_MAX_AUDIO_BODY_BYTES", self.max_audio_body_bytes),
+            ("JARVIS_SESSION_IDLE_SECONDS", self.session_idle_seconds),
+            ("JARVIS_SESSION_ABSOLUTE_SECONDS", self.session_absolute_seconds),
             ("JARVIS_CHAT_MAX_CONTEXT_CHARS", self.chat_max_context_chars),
             ("JARVIS_CHAT_MAX_RESPONSE_CHARS", self.chat_max_response_chars),
         ):

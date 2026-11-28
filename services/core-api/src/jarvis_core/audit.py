@@ -102,9 +102,13 @@ class AuditLog:
         return {**payload, "event_hash": event_hash}
 
     def events(
-        self, limit: int = 100, after_sequence: int = 0, event_type: str | None = None
+        self,
+        limit: int = 100,
+        after_sequence: int = 0,
+        event_type: str | None = None,
+        newest_first: bool = False,
     ) -> list[dict[str, typing.Any]]:
-        """Return events in ascending order, optionally filtered; details are decoded."""
+        """Return events (ascending by default), optionally filtered; details are decoded."""
         if not 1 <= limit <= 1000:
             raise ValueError("limit must be between 1 and 1000")
         query = (
@@ -115,7 +119,7 @@ class AuditLog:
         if event_type is not None:
             query += " AND event_type = ?"
             parameters.append(event_type)
-        query += " ORDER BY sequence ASC LIMIT ?"
+        query += f" ORDER BY sequence {'DESC' if newest_first else 'ASC'} LIMIT ?"
         parameters.append(limit)
         with self._connect() as connection:
             rows = connection.execute(query, parameters).fetchall()

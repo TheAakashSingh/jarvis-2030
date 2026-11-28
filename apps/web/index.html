@@ -4,69 +4,183 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
-  <title>JARVIS 2030 — Local Control Center</title>
+  <title>JARVIS 2030 — Control Center</title>
   <link rel="stylesheet" href="/app.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <header class="topbar">
-    <div>
+  <section id="login-view" class="login" hidden>
+    <form id="login-form" class="panel login-card" autocomplete="off">
       <p class="eyebrow">PERSONAL AI CONTROL PLANE</p>
       <h1>JARVIS <span>2030</span></h1>
-    </div>
-    <div class="status"><span id="health-dot" class="dot"></span><span id="health-label">Checking core…</span></div>
-  </header>
-  <main>
-    <section class="hero">
+      <p class="muted">Sign in with your API token (read/write) or admin token (approvals, emergency stop). The token is exchanged for an HttpOnly session and is never stored in the page.</p>
+      <label for="login-token">Access token</label>
+      <input id="login-token" type="password" required maxlength="512" autocomplete="off" data-testid="login-token">
+      <button type="submit" data-testid="login-submit">Sign in</button>
+      <p id="login-message" class="message" role="alert" data-testid="login-message"></p>
+    </form>
+  </section>
+
+  <div id="app-view" hidden>
+    <header class="topbar">
       <div>
-        <p class="eyebrow">LOCAL-FIRST · HYBRID-READY</p>
-        <h2>Your command center.</h2>
-        <p class="muted">Create and inspect tasks, review registered capabilities, and manage local memory. Task submission is planning-only until worker dispatch is enabled.</p>
+        <p class="eyebrow">PERSONAL AI CONTROL PLANE</p>
+        <h1>JARVIS <span>2030</span></h1>
       </div>
-      <button id="refresh" class="secondary">Refresh status</button>
-    </section>
-    <section class="metrics" aria-label="System status">
-      <article class="metric"><span>Core API</span><strong id="api-status">—</strong></article>
-      <article class="metric"><span>Execution mode</span><strong id="execution-mode">—</strong></article>
-      <article class="metric"><span>Registered tools</span><strong id="tool-count">—</strong></article>
-      <article class="metric"><span>Stored tasks</span><strong id="task-count">—</strong></article>
-    </section>
-    <div class="columns">
-      <section class="panel">
-        <div class="panel-heading"><div><p class="eyebrow">TASK INTAKE</p><h3>New task</h3></div></div>
-        <form id="task-form">
-          <label for="task-goal">What should JARVIS plan?</label>
-          <textarea id="task-goal" maxlength="4000" required placeholder="Example: Review the latest application logs and summarize errors."></textarea>
-          <label for="task-constraints">Constraints <span class="muted">(optional, comma-separated)</span></label>
-          <input id="task-constraints" placeholder="read-only, no external changes">
-          <button type="submit">Submit for planning</button>
-          <p id="task-message" class="message" role="status"></p>
-        </form>
+      <div class="status">
+        <span id="estop-badge" class="pill danger" hidden data-testid="estop-badge">EMERGENCY STOP</span>
+        <span id="who" class="muted" data-testid="who"></span>
+        <span id="health-dot" class="dot"></span><span id="health-label">Checking core…</span>
+        <button id="logout" class="secondary small" data-testid="logout">Sign out</button>
+      </div>
+    </header>
+    <nav id="nav" class="tabs" aria-label="Screens">
+      <a href="#chat" data-nav="chat">Chat</a>
+      <a href="#tasks" data-nav="tasks">Tasks</a>
+      <a href="#approvals" data-nav="approvals">Approvals</a>
+      <a href="#tools" data-nav="tools">Tools</a>
+      <a href="#memory" data-nav="memory">Memory</a>
+      <a href="#workers" data-nav="workers">Workers</a>
+      <a href="#audit" data-nav="audit">Audit</a>
+      <a href="#settings" data-nav="settings">Settings</a>
+      <a href="#emergency" data-nav="emergency" class="danger-link">Emergency stop</a>
+    </nav>
+    <main>
+      <section data-screen="chat" hidden>
+        <div class="columns">
+          <div class="panel">
+            <div class="panel-heading"><div><p class="eyebrow">CONVERSATION</p><h3>Chat</h3></div>
+              <div class="row"><select id="chat-select" aria-label="Conversation" data-testid="chat-select"></select>
+              <button id="chat-new" class="secondary small" data-testid="chat-new">New</button></div></div>
+            <div id="chat-log" class="chat-log" data-testid="chat-log" aria-live="polite"></div>
+            <form id="chat-form" class="row">
+              <input id="chat-input" maxlength="8000" required placeholder="Ask JARVIS…" data-testid="chat-input">
+              <button type="submit" data-testid="chat-send">Send</button>
+            </form>
+            <p id="chat-message" class="message" role="status"></p>
+          </div>
+          <div class="panel">
+            <div class="panel-heading"><div><p class="eyebrow">CONTEXT BOUNDARIES</p><h3>What the model sees</h3></div>
+              <div class="row"><button id="ctx-inspect" class="secondary small" data-testid="ctx-inspect">Inspect</button>
+              <button id="ctx-clear" class="secondary small" data-testid="ctx-clear">Clear</button></div></div>
+            <form id="ctx-form" class="stack">
+              <select id="ctx-kind" aria-label="Context kind">
+                <option value="fact">Verified fact</option><option value="assumption">Assumption</option>
+                <option value="tool_observation">Tool observation (untrusted)</option><option value="model_suggestion">Model suggestion</option>
+              </select>
+              <input id="ctx-content" maxlength="8000" required placeholder="Add labelled context">
+              <button type="submit" class="secondary" data-testid="ctx-add">Add context</button>
+            </form>
+            <pre id="ctx-view" class="code" data-testid="ctx-view">Inspect to view the exact prompt.</pre>
+          </div>
+        </div>
       </section>
-      <section class="panel">
-        <div class="panel-heading"><div><p class="eyebrow">CAPABILITY REGISTRY</p><h3>Available tools</h3></div></div>
-        <ul id="tools-list" class="item-list"><li class="muted">Loading tools…</li></ul>
+
+      <section data-screen="tasks" hidden>
+        <div class="columns">
+          <div class="panel">
+            <div class="panel-heading"><div><p class="eyebrow">TASK INTAKE</p><h3>New task</h3></div></div>
+            <form id="task-form" class="stack">
+              <label for="task-goal">What should JARVIS do?</label>
+              <textarea id="task-goal" maxlength="4000" required data-testid="task-goal" placeholder="Example: remember that the demo is on Friday"></textarea>
+              <div class="row"><button type="button" id="task-preview" class="secondary" data-testid="task-preview">Preview plan</button>
+              <button type="submit" data-testid="task-submit">Submit task</button></div>
+              <p id="task-message" class="message" role="status" data-testid="task-message"></p>
+              <pre id="task-preview-view" class="code" hidden data-testid="task-preview-view"></pre>
+            </form>
+          </div>
+          <div class="panel">
+            <div class="panel-heading"><div><p class="eyebrow">TASK LIFECYCLE</p><h3>Tasks</h3></div>
+              <div class="row"><select id="task-filter" aria-label="Status filter">
+                <option value="">all</option><option>awaiting_approval</option><option>ready</option><option>running</option>
+                <option>succeeded</option><option>failed</option><option>cancelled</option><option>requires_attention</option></select>
+              <button id="tasks-reload" class="secondary small">Reload</button></div></div>
+            <ul id="tasks-list" class="item-list" data-testid="tasks-list"></ul>
+          </div>
+        </div>
+        <div class="panel" id="task-detail" hidden data-testid="task-detail">
+          <div class="panel-heading"><div><p class="eyebrow">TASK DETAIL</p><h3 id="task-detail-title"></h3></div>
+            <div class="row"><span id="task-detail-status" class="pill" data-testid="task-detail-status"></span>
+            <button id="task-cancel" class="secondary small" data-testid="task-cancel">Cancel task</button></div></div>
+          <ul id="task-steps" class="item-list"></ul>
+          <h4>Events</h4>
+          <ul id="task-events" class="item-list" data-testid="task-events"></ul>
+        </div>
       </section>
-    </div>
-    <section class="panel">
-      <div class="panel-heading"><div><p class="eyebrow">TASK LIFECYCLE</p><h3>Recent tasks</h3></div><button id="refresh-tasks" class="secondary small">Reload</button></div>
-      <div id="tasks-list" class="item-list"><p class="muted">Loading tasks…</p></div>
-    </section>
-    <section class="panel">
-      <div class="panel-heading"><div><p class="eyebrow">MEMORY</p><h3>Local memory</h3></div></div>
-      <form id="memory-form" class="memory-form">
-        <label for="memory-content">Save a memory</label>
-        <input id="memory-content" maxlength="10000" required placeholder="A useful fact or preference to retain">
-        <button type="submit">Save memory</button>
-      </form>
-      <form id="memory-search-form" class="search-form">
-        <label for="memory-query">Search memory</label>
-        <input id="memory-query" maxlength="200" placeholder="Search stored text">
-        <button type="submit" class="secondary">Search</button>
-      </form>
-      <div id="memory-results" class="item-list"><p class="muted">Search local memory to view records.</p></div>
-    </section>
-    <footer><span>JARVIS Core owns policy and execution.</span><span>Local interface · Do not expose without authentication.</span></footer>
-  </main>
+
+      <section data-screen="approvals" hidden>
+        <div class="panel">
+          <div class="panel-heading"><div><p class="eyebrow">HUMAN IN THE LOOP</p><h3>Pending approvals</h3></div>
+            <button id="approvals-reload" class="secondary small">Reload</button></div>
+          <p id="approvals-note" class="muted"></p>
+          <ul id="approvals-list" class="item-list" data-testid="approvals-list"></ul>
+        </div>
+      </section>
+
+      <section data-screen="tools" hidden>
+        <div class="panel"><div class="panel-heading"><div><p class="eyebrow">CAPABILITY REGISTRY</p><h3>Tools</h3></div></div>
+          <ul id="tools-list" class="item-list" data-testid="tools-list"></ul></div>
+      </section>
+
+      <section data-screen="memory" hidden>
+        <div class="columns">
+          <div class="panel">
+            <div class="panel-heading"><div><p class="eyebrow">MEMORY</p><h3>Save a memory</h3></div></div>
+            <form id="memory-form" class="stack">
+              <input id="memory-content" maxlength="10000" required placeholder="A fact or preference to retain" data-testid="memory-content">
+              <div class="row">
+                <select id="memory-retention" aria-label="Retention"><option value="standard">standard</option><option value="session">session</option><option value="long_term">long term</option></select>
+                <label class="check"><input type="checkbox" id="memory-sensitive" data-testid="memory-sensitive"> sensitive (encrypted)</label>
+              </div>
+              <button type="submit" data-testid="memory-save">Save</button>
+              <p id="memory-message" class="message" role="status" data-testid="memory-message"></p>
+            </form>
+          </div>
+          <div class="panel">
+            <div class="panel-heading"><div><p class="eyebrow">SEARCH</p><h3>Stored memory</h3></div></div>
+            <form id="memory-search-form" class="row"><input id="memory-query" maxlength="200" placeholder="Search" data-testid="memory-query">
+              <button type="submit" class="secondary" data-testid="memory-search">Search</button></form>
+            <ul id="memory-results" class="item-list" data-testid="memory-results"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section data-screen="workers" hidden>
+        <div class="panel"><div class="panel-heading"><div><p class="eyebrow">EXECUTION</p><h3>Workers</h3></div>
+          <button id="workers-reload" class="secondary small">Reload</button></div>
+          <ul id="workers-list" class="item-list" data-testid="workers-list"></ul></div>
+      </section>
+
+      <section data-screen="audit" hidden>
+        <div class="panel"><div class="panel-heading"><div><p class="eyebrow">TAMPER-EVIDENT LOG</p><h3>Audit trail</h3></div>
+          <div class="row"><input id="audit-type" placeholder="event type" maxlength="80" aria-label="Event type filter">
+          <button id="audit-reload" class="secondary small">Load</button>
+          <button id="audit-verify" class="secondary small" data-testid="audit-verify">Verify chain</button></div></div>
+          <p id="audit-verify-result" class="message" role="status" data-testid="audit-verify-result"></p>
+          <ul id="audit-list" class="item-list" data-testid="audit-list"></ul></div>
+      </section>
+
+      <section data-screen="settings" hidden>
+        <div class="panel"><div class="panel-heading"><div><p class="eyebrow">EFFECTIVE CONFIGURATION</p><h3>Settings</h3></div></div>
+          <p class="muted">Read-only view; secrets are never shown. Change values through the environment and restart.</p>
+          <ul id="settings-list" class="item-list" data-testid="settings-list"></ul></div>
+      </section>
+
+      <section data-screen="emergency" hidden>
+        <div class="panel danger-panel">
+          <div class="panel-heading"><div><p class="eyebrow">KILL SWITCH</p><h3>Emergency stop</h3></div>
+            <span id="estop-state" class="pill" data-testid="estop-state">unknown</span></div>
+          <p class="muted">Blocks every mutating tool, pauses running tasks and refuses worker claims. Requires the admin credential.</p>
+          <form id="estop-form" class="stack">
+            <input id="estop-reason" maxlength="200" placeholder="Reason (recorded in the audit trail)" data-testid="estop-reason">
+            <div class="row"><button type="button" id="estop-on" class="danger" data-testid="estop-on">Activate emergency stop</button>
+            <button type="button" id="estop-off" class="secondary" data-testid="estop-off">Release</button></div>
+          </form>
+          <p id="estop-message" class="message" role="status" data-testid="estop-message"></p>
+        </div>
+      </section>
+      <footer><span>JARVIS Core owns policy and execution.</span><span id="session-note"></span></footer>
+    </main>
+  </div>
 </body>
 </html>

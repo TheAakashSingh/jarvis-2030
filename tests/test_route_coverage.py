@@ -63,7 +63,7 @@ def test_every_non_public_route_requires_authentication(method, path):
 
 
 def test_public_routes_are_exactly_the_documented_set():
-    assert PUBLIC_ROUTE_PATHS == {"/health"}
+    assert PUBLIC_ROUTE_PATHS == {"/health", "/v1/session/login"}
     assert client.get("/health").status_code == 200
 
 

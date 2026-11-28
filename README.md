@@ -67,6 +67,8 @@ Python 3.12 is recommended; CI covers 3.11 and 3.12, a live PostgreSQL migration
 - `POST /v1/worker/claim` — admin-authenticated worker claims one queued task.
 - `POST /v1/worker/{id}/heartbeat` — renew a lease and record one bounded progress step.
 - `POST /v1/worker/{id}/complete` and `/fail` — finish a task while holding its valid lease.
+- `POST /v1/session/login`, `GET /v1/session`, `POST /v1/session/logout` — browser session (HttpOnly cookie + CSRF token). The dashboard at `/` has screens for chat, tasks, approvals, tools, memory, workers, audit, settings and emergency stop.
+- `GET /v1/audit/events`, `GET /v1/workers`, `GET /v1/settings` — read-only data for those screens.
 - `POST /v1/plans/preview` — typed plan with tiers and approval needs; creates nothing.
 - `GET /v1/tasks/{id}/plan`, `/events`, `/stream` (SSE), `/pending-approval` — plan, history, live progress.
 - `POST /v1/tasks/{id}/steps/{step}/approve|reject` and `POST /v1/tasks/{id}/requeue` — admin only.

@@ -30,6 +30,7 @@ dev = [
   "ruff>=0.6,<1.0",
   "mypy>=1.11,<2.0",
   "pip-audit>=2.7,<3.0",
+  "playwright>=1.49,<2.0",
 ]
 
 [project.scripts]
@@ -44,6 +45,7 @@ where = ["services/core-api/src"]
 testpaths = ["tests"]
 pythonpath = ["services/core-api/src"]
 addopts = "-q"
+markers = ["e2e: browser end-to-end tests (need Playwright and a Chrome/Chromium)"]
 
 [tool.ruff]
 line-length = 100

@@ -2,15 +2,17 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Annotated
 from uuid import UUID
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from jarvis_core import __version__
@@ -18,7 +20,14 @@ from jarvis_core.agents import agent_catalog
 from jarvis_core.approval_api import router as approval_router
 from jarvis_core.approvals import ApprovalStore
 from jarvis_core.audit import AuditLog
-from jarvis_core.auth import require_admin_token, require_api_token
+from jarvis_core.auth import (
+    Caller,
+    authenticate_login,
+    require_admin_token,
+    require_api_token,
+    require_caller,
+    session_store,
+)
 from jarvis_core.capabilities import build_core_registry
 from jarvis_core.config import settings
 from jarvis_core.conversation import (
@@ -62,9 +71,11 @@ from jarvis_core.schemas import (
 )
 from jarvis_core.security import ActionProposal, PermissionTier, evaluate_action
 from jarvis_core.semantic import run_evaluation, semantic_search
+from jarvis_core.sessions import SESSION_COOKIE
 from jarvis_core.system_tools import system_health
 from jarvis_core.taskstate import InvalidTransition, is_terminal
 from jarvis_core.voice import InvalidAudio, VoiceDependencyMissing, VoiceTranscriber
+from jarvis_core.webheaders import SecurityHeadersMiddleware
 
 Principal = Annotated[str, Depends(require_api_token)]
 AdminPrincipal = Annotated[str, Depends(require_admin_token)]
@@ -137,6 +148,7 @@ def _body_limit_for_path(path: str) -> int:
 
 
 app.add_middleware(RequestBodyLimitMiddleware, limit_for_path=_body_limit_for_path)
+app.add_middleware(SecurityHeadersMiddleware)
 app.include_router(approval_router)
 
 audit_log = AuditLog(settings.audit_db_path)
@@ -219,6 +231,123 @@ async def transcribe_voice(request: Request, principal: Principal) -> dict[str, 
         {"language": result["language"], "text_length": len(result["text"])},
     )
     return result
+
+
+class LoginRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=512)
+
+
+def _session_view(principal: str, is_admin: bool, csrf_token: str | None) -> dict[str, object]:
+    return {"principal": principal, "is_admin": is_admin, "csrf_token": csrf_token}
+
+
+@app.post("/v1/session/login", tags=["session"])
+async def session_login(
+    body: LoginRequest, request: Request, response: Response
+) -> dict[str, object]:
+    """Exchange a bearer token for an HttpOnly session cookie and a CSRF token."""
+    caller = authenticate_login(request, body.token)
+    session_id, session = session_store().create(caller.principal, caller.is_admin)
+    response.set_cookie(
+        SESSION_COOKIE,
+        session_id,
+        httponly=True,
+        samesite="strict",
+        secure=settings.session_cookie_secure,
+        max_age=settings.session_absolute_seconds,
+        path="/",
+    )
+    audit_log.append(
+        "session.created", caller.principal, "browser", {"is_admin": caller.is_admin}
+    )
+    return _session_view(caller.principal, caller.is_admin, session.csrf_token)
+
+
+@app.get("/v1/session", tags=["session"])
+async def session_info(
+    request: Request, caller: Annotated[Caller, Depends(require_caller)]
+) -> dict[str, object]:
+    session = getattr(request.state, "session", None)
+    csrf = session.csrf_token if session else None
+    return _session_view(caller.principal, caller.is_admin, csrf)
+
+
+@app.post("/v1/session/logout", tags=["session"])
+async def session_logout(
+    request: Request, response: Response, principal: Principal
+) -> dict[str, object]:
+    cookie = request.cookies.get(SESSION_COOKIE)
+    ended = bool(cookie) and session_store().destroy(cookie or "")
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    if ended:
+        audit_log.append("session.ended", principal, "browser")
+    return {"logged_out": ended}
+
+
+@app.get("/v1/audit/events", tags=["security"])
+async def list_audit_events(
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    event_type: Annotated[str | None, Query(max_length=80)] = None,
+) -> dict[str, object]:
+    """Most recent audit events first."""
+    items = audit_log.events(limit=limit, event_type=event_type, newest_first=True)
+    return {"items": items, "count": len(items)}
+
+
+@app.get("/v1/workers", tags=["workers"])
+async def list_workers() -> dict[str, object]:
+    """Workers seen on active leases, plus the embedded worker's state."""
+    now = datetime.now(UTC)
+    leased: dict[str, dict[str, object]] = {}
+    for task in orchestrator.list(100):
+        if task.worker_id and task.lease_expires_at and not is_terminal(task.status):
+            entry = leased.setdefault(
+                task.worker_id, {"worker_id": task.worker_id, "tasks": 0, "lease_expires_at": None}
+            )
+            entry["tasks"] = int(entry["tasks"]) + 1  # type: ignore[call-overload]
+            entry["lease_expires_at"] = task.lease_expires_at.isoformat()
+            entry["lease_active"] = task.lease_expires_at > now
+    return {
+        "embedded": {
+            "enabled": settings.local_worker_enabled,
+            "running": local_worker.running,
+            "worker_id": settings.worker_id,
+        },
+        "leased": list(leased.values()),
+        "emergency_stop": tool_registry.emergency_stopped,
+    }
+
+
+@app.get("/v1/settings", tags=["system"])
+async def effective_settings() -> dict[str, object]:
+    """Non-secret effective configuration for the settings screen."""
+    return {
+        "environment": settings.env,
+        "planner": settings.planner,
+        "embedded_worker": settings.local_worker_enabled,
+        "model": settings.ollama_model,
+        "rate_limit": {
+            "requests": settings.rate_limit_requests,
+            "window_seconds": settings.rate_limit_window_seconds,
+        },
+        "limits": {
+            "json_body_bytes": settings.max_json_body_bytes,
+            "audio_body_bytes": settings.max_audio_body_bytes,
+        },
+        "memory": {
+            "session_ttl_seconds": settings.memory_session_ttl_seconds,
+            "standard_ttl_seconds": settings.memory_standard_ttl_seconds,
+            "long_term_ttl_seconds": settings.memory_long_term_ttl_seconds,
+            "encryption_configured": bool(settings.memory_encryption_key),
+            "semantic_retrieval": state.semantic_enabled,
+        },
+        "session": {
+            "idle_seconds": settings.session_idle_seconds,
+            "absolute_seconds": settings.session_absolute_seconds,
+            "secure_cookie": settings.session_cookie_secure,
+        },
+        "emergency_stop_active": tool_registry.emergency_stopped,
+    }
 
 
 @app.get("/v1/audit/verify", tags=["security"])

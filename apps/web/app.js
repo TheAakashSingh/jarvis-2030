@@ -1,115 +1,401 @@
+"use strict";
+// JARVIS dashboard. Auth is an HttpOnly session cookie; the CSRF token lives only in memory.
+// All dynamic text goes through textContent, so server data can never become markup.
 const $ = (selector) => document.querySelector(selector);
-const text = (element, value) => { element.textContent = value ?? ""; };
-let authPromptPromise;
-const api = async (path, options = {}, retry = true) => {
-  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
-  const token = sessionStorage.getItem("jarvis_api_token");
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const response = await fetch(path, { ...options, headers });
-  if (response.status === 401 && retry) {
-    if (!authPromptPromise) {
-      authPromptPromise = Promise.resolve(window.prompt("Enter your JARVIS API token (stored for this tab only):"))
-        .then((value) => {
-          if (value) sessionStorage.setItem("jarvis_api_token", value);
-          return value;
-        })
-        .finally(() => { authPromptPromise = null; });
-    }
-    const entered = await authPromptPromise;
-    if (entered) return api(path, options, false);
+const state = { csrf: null, principal: "", isAdmin: false, conversation: null, taskStream: null, timer: null };
+
+function h(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (key === "class") node.className = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (value !== false && value != null) node.setAttribute(key, value === true ? "" : value);
   }
+  for (const child of children.flat()) {
+    if (child == null) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+const setText = (selector, value) => { $(selector).textContent = value ?? ""; };
+
+class AuthRequired extends Error {}
+
+async function api(path, options = {}) {
+  const method = (options.method || "GET").toUpperCase();
+  const headers = { ...(options.headers || {}) };
+  if (options.body !== undefined && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+  if (method !== "GET" && state.csrf) headers["X-CSRF-Token"] = state.csrf;
+  const response = await fetch(path, { ...options, method, headers, credentials: "same-origin" });
+  if (response.status === 401) {
+    showLogin();
+    throw new AuthRequired("Session expired");
+  }
+  if (options.raw) return response;
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.detail || `Request failed (${response.status})`);
+  if (!response.ok) {
+    const detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail ?? "");
+    throw new Error(detail || `Request failed (${response.status})`);
+  }
   return body;
-};
-const makeItem = (title, detail, status) => {
-  const item = document.createElement("li");
-  item.className = "item";
-  const content = document.createElement("div");
-  const heading = document.createElement("strong");
-  heading.textContent = title;
-  const description = document.createElement("small");
-  description.textContent = detail || "";
-  content.append(heading, description);
-  item.append(content);
-  if (status) {
-    const pill = document.createElement("span");
-    pill.className = "pill";
-    pill.textContent = status;
-    item.append(pill);
-  }
-  return item;
-};
-async function refreshStatus() {
-  const [health, system, tools, tasks] = await Promise.all([
-    api("/health"), api("/v1/system"), api("/v1/tools"), api("/v1/tasks?limit=10"),
-  ]);
-  $("#health-dot").className = "dot ok";
-  text($("#health-label"), "Core API online");
-  text($("#api-status"), health.status);
-  text($("#execution-mode"), system.execution);
-  text($("#tool-count"), tools.tools.length);
-  text($("#task-count"), tasks.count);
-  const toolList = $("#tools-list");
-  toolList.replaceChildren();
-  tools.tools.forEach((tool) => toolList.append(makeItem(
-    tool.name, `${tool.description} · ${tool.permission_tier}`,
-    tool.read_only ? "READ ONLY" : "WRITE",
-  )));
-  const taskList = $("#tasks-list");
-  taskList.replaceChildren();
-  if (!tasks.items.length) taskList.append(makeItem("No tasks yet", "Submit a task to begin.", ""));
-  tasks.items.forEach((task) => taskList.append(makeItem(
-    task.goal, `Created ${new Date(task.created_at).toLocaleString()} · ${task.note}`, task.status,
-  )));
 }
-async function refresh() {
-  try { await refreshStatus(); }
-  catch (error) {
+const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body ?? {}) });
+const del = (path, body) => api(path, { method: "DELETE", ...(body ? { body: JSON.stringify(body) } : {}) });
+
+function listOf(selector, items, render, empty = "Nothing here yet.") {
+  const list = $(selector);
+  list.replaceChildren();
+  if (!items.length) list.append(h("li", { class: "item" }, h("small", { class: "muted" }, empty)));
+  items.forEach((item) => list.append(render(item)));
+}
+const row = (title, detail, pill, actions = []) => h("li", { class: "item" },
+  h("div", {}, h("strong", {}, title), h("small", {}, detail || "")),
+  h("div", { class: "row" }, pill ? h("span", { class: "pill" }, pill) : null, ...actions));
+const button = (label, onclick, cls = "secondary small", testid) =>
+  h("button", { type: "button", class: cls, onclick, "data-testid": testid }, label);
+const guard = (output, fn) => async (...args) => {
+  try { await fn(...args); } catch (error) { if (!(error instanceof AuthRequired)) setText(output, error.message); }
+};
+
+// ---------------------------------------------------------------- session
+function showLogin() {
+  state.csrf = null;
+  $("#app-view").hidden = true;
+  $("#login-view").hidden = false;
+  stopTaskStream();
+  clearInterval(state.timer);
+}
+async function enterApp(session) {
+  state.csrf = session.csrf_token;
+  state.principal = session.principal;
+  state.isAdmin = session.is_admin;
+  $("#login-view").hidden = true;
+  $("#app-view").hidden = false;
+  setText("#who", `${session.principal}${session.is_admin ? " (admin)" : ""}`);
+  document.body.dataset.admin = String(session.is_admin);
+  route();
+  await refreshHealth();
+  clearInterval(state.timer);
+  state.timer = setInterval(refreshHealth, 15000);
+}
+$("#login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const token = $("#login-token").value;
+  try {
+    const response = await fetch("/v1/session/login", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }), credentials: "same-origin",
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.detail || `Sign-in failed (${response.status})`);
+    $("#login-token").value = "";
+    setText("#login-message", "");
+    await enterApp(body);
+  } catch (error) { setText("#login-message", error.message); }
+});
+$("#logout").addEventListener("click", async () => {
+  try { await post("/v1/session/logout"); } catch (_) { /* already signed out */ }
+  showLogin();
+});
+
+async function refreshHealth() {
+  try {
+    const [, settings] = await Promise.all([api("/health"), api("/v1/settings")]);
+    $("#health-dot").className = "dot ok";
+    setText("#health-label", "Core online");
+    $("#estop-badge").hidden = !settings.emergency_stop_active;
+  } catch (error) {
+    if (error instanceof AuthRequired) return;
     $("#health-dot").className = "dot bad";
-    text($("#health-label"), "Core API unavailable");
-    text($("#api-status"), "offline");
-    console.error(error);
+    setText("#health-label", "Core unavailable");
   }
 }
-$("#refresh").addEventListener("click", refresh);
-$("#refresh-tasks").addEventListener("click", refresh);
-$("#task-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const message = $("#task-message");
-  try {
-    const constraints = $("#task-constraints").value.split(",").map((x) => x.trim()).filter(Boolean);
-    const task = await api("/v1/tasks", {
-      method: "POST",
-      body: JSON.stringify({ goal: $("#task-goal").value, constraints, idempotency_key: crypto.randomUUID() }),
-    });
-    text(message, `Task ${task.id} accepted for planning. Workers are not dispatched yet.`);
-    $("#task-goal").value = "";
-    await refresh();
-  } catch (error) { text(message, error.message); }
-});
-$("#memory-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  try {
-    await api("/v1/memory", {
-      method: "POST",
-      body: JSON.stringify({ content: $("#memory-content").value, kind: "episodic", source: "web-ui" }),
-    });
-    $("#memory-content").value = "";
-    await searchMemory();
-  } catch (error) { $("#memory-results").textContent = error.message; }
-});
-async function searchMemory() {
-  try {
-    const query = encodeURIComponent($("#memory-query").value);
-    const result = await api(`/v1/memory?q=${query}&limit=20`);
-    const list = $("#memory-results");
-    list.replaceChildren();
-    if (!result.items.length) list.append(makeItem("No matches", "Try a different query.", ""));
-    result.items.forEach((item) => list.append(makeItem(
-      item.content, `${item.kind} · source: ${item.source} · ${item.created_at}`, item.retention,
-    )));
-  } catch (error) { $("#memory-results").textContent = error.message; }
+
+// ---------------------------------------------------------------- routing
+const SCREENS = ["chat", "tasks", "approvals", "tools", "memory", "workers", "audit", "settings", "emergency"];
+const loaders = {
+  chat: () => loadConversations(), tasks: () => loadTasks(), approvals: () => loadApprovals(),
+  tools: () => loadTools(), memory: () => searchMemory(), workers: () => loadWorkers(),
+  audit: () => loadAudit(), settings: () => loadSettings(), emergency: () => loadEmergency(),
+};
+function route() {
+  if ($("#app-view").hidden) return;
+  const name = SCREENS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "chat";
+  document.querySelectorAll("[data-screen]").forEach((el) => { el.hidden = el.dataset.screen !== name; });
+  document.querySelectorAll("[data-nav]").forEach((el) => {
+    el.classList.toggle("active", el.dataset.nav === name);
+    if (el.dataset.nav === name) el.setAttribute("aria-current", "page"); else el.removeAttribute("aria-current");
+  });
+  if (name !== "tasks") stopTaskStream();
+  Promise.resolve(loaders[name]()).catch(() => {});
 }
-$("#memory-search-form").addEventListener("submit", (event) => { event.preventDefault(); searchMemory(); });
-refresh();
+window.addEventListener("hashchange", route);
+
+// ---------------------------------------------------------------- chat
+async function loadConversations(selectId) {
+  const { items } = await api("/v1/conversations");
+  const select = $("#chat-select");
+  select.replaceChildren(...items.map((c) => h("option", { value: c.id }, c.title)));
+  if (!items.length) { state.conversation = null; $("#chat-log").replaceChildren(); return; }
+  state.conversation = selectId || (items.some((c) => c.id === state.conversation) ? state.conversation : items[0].id);
+  select.value = state.conversation;
+  await renderChat();
+}
+async function renderChat() {
+  if (!state.conversation) return;
+  const conversation = await api(`/v1/conversations/${state.conversation}`);
+  const log = $("#chat-log");
+  log.replaceChildren(...conversation.messages.map((m) => bubble(m.role === "user" ? "user" : m.kind, m.content)));
+  log.scrollTop = log.scrollHeight;
+}
+const bubble = (kind, content) => h("div", { class: `bubble ${kind}`, "data-kind": kind }, h("small", {}, kind.replace("_", " ")), h("p", {}, content));
+$("#chat-select").addEventListener("change", (event) => { state.conversation = event.target.value; renderChat(); });
+async function createConversation() {
+  const created = await post("/v1/conversations", { title: `Chat ${new Date().toLocaleTimeString()}` });
+  await loadConversations(created.id);
+}
+$("#chat-new").addEventListener("click", guard("#chat-message", createConversation));
+$("#chat-form").addEventListener("submit", guard("#chat-message", async (event) => {
+  event.preventDefault();
+  if (!state.conversation) await createConversation();
+  const message = $("#chat-input").value;
+  $("#chat-input").value = "";
+  setText("#chat-message", "");
+  const log = $("#chat-log");
+  log.append(bubble("user", message));
+  const reply = bubble("model_suggestion", "");
+  log.append(reply);
+  const response = await api(`/v1/conversations/${state.conversation}/chat/stream`, {
+    method: "POST", body: JSON.stringify({ message }), raw: true,
+  });
+  if (!response.ok) { setText("#chat-message", (await response.json().catch(() => ({}))).detail || "Chat failed"); return; }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let split;
+    while ((split = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, split);
+      buffer = buffer.slice(split + 2);
+      const event_ = /^event: (.+)$/m.exec(block)?.[1];
+      const data = JSON.parse(/^data: (.+)$/m.exec(block)?.[1] ?? "{}");
+      if (event_ === "token") reply.querySelector("p").textContent += data.text;
+      if (event_ === "error") setText("#chat-message", data.detail);
+    }
+    log.scrollTop = log.scrollHeight;
+  }
+}));
+$("#ctx-form").addEventListener("submit", guard("#chat-message", async (event) => {
+  event.preventDefault();
+  if (!state.conversation) { setText("#chat-message", "Create a conversation first."); return; }
+  await post(`/v1/conversations/${state.conversation}/messages`, {
+    kind: $("#ctx-kind").value, content: $("#ctx-content").value, source: "web-ui",
+  });
+  $("#ctx-content").value = "";
+  await renderChat();
+  await inspectContext();
+}));
+async function inspectContext() {
+  if (!state.conversation) return;
+  const context = await api(`/v1/conversations/${state.conversation}/context`);
+  setText("#ctx-view", `${context.system}\n\n${context.prompt}\n\n[${context.included_message_ids.length} included, ${context.dropped_message_ids.length} dropped, ${context.characters}/${context.max_characters} chars]`);
+}
+$("#ctx-inspect").addEventListener("click", guard("#chat-message", inspectContext));
+$("#ctx-clear").addEventListener("click", guard("#chat-message", async () => {
+  if (!state.conversation) return;
+  await del(`/v1/conversations/${state.conversation}/messages`);
+  await renderChat();
+  await inspectContext();
+}));
+
+// ---------------------------------------------------------------- tasks
+async function loadTasks() {
+  const filter = $("#task-filter").value;
+  const { items } = await api(`/v1/tasks?limit=30${filter ? `&status=${filter}` : ""}`);
+  listOf("#tasks-list", items, (task) => row(task.goal, `${new Date(task.created_at).toLocaleString()} · ${task.note}`, task.status,
+    [button("Open", () => openTask(task.id), "secondary small", "task-open")]), "No tasks match.");
+}
+$("#tasks-reload").addEventListener("click", guard("#task-message", loadTasks));
+$("#task-filter").addEventListener("change", guard("#task-message", loadTasks));
+$("#task-preview").addEventListener("click", guard("#task-message", async () => {
+  const preview = await post("/v1/plans/preview", { goal: $("#task-goal").value });
+  const view = $("#task-preview-view");
+  view.hidden = false;
+  view.textContent = preview.steps.length
+    ? preview.steps.map((s, i) => `${i + 1}. ${s.tool_name} [${s.permission_tier}]${preview.requires_approval ? " (approval)" : ""} — ${s.description}`).join("\n")
+    : `No plan: ${preview.unsupported_reason || "unsupported goal"}`;
+}));
+$("#task-form").addEventListener("submit", guard("#task-message", async (event) => {
+  event.preventDefault();
+  const task = await post("/v1/tasks", { goal: $("#task-goal").value, idempotency_key: crypto.randomUUID() });
+  setText("#task-message", `Task ${task.id} accepted.`);
+  $("#task-goal").value = "";
+  await loadTasks();
+  await openTask(task.id);
+}));
+function stopTaskStream() { if (state.taskStream) { state.taskStream.close(); state.taskStream = null; } }
+async function openTask(taskId) {
+  stopTaskStream();
+  const panel = $("#task-detail");
+  panel.hidden = false;
+  panel.dataset.taskId = taskId;
+  const render = async () => {
+    const [task, detail, events] = await Promise.all([
+      api(`/v1/tasks/${taskId}`), api(`/v1/tasks/${taskId}/plan`).catch(() => ({ plan: null, steps: [] })), api(`/v1/tasks/${taskId}/events`),
+    ]);
+    const runtime = Object.fromEntries((detail.steps || []).map((s) => [s.step_id, s]));
+    const plan = { steps: (detail.plan?.steps || []).map((s) => ({ ...s, status: runtime[s.id]?.status || "pending" })) };
+    setText("#task-detail-title", task.goal);
+    setText("#task-detail-status", task.status);
+    $("#task-cancel").hidden = ["succeeded", "failed", "cancelled", "expired"].includes(task.status);
+    listOf("#task-steps", plan.steps || [], (s) => row(`${s.id}: ${s.tool_name}`, s.description,
+      `${s.permission_tier || ""} ${s.status || ""}`.trim()), "No plan steps yet.");
+    listOf("#task-events", events.items, (e) => row(e.event_type, new Date(e.created_at).toLocaleTimeString(), `#${e.sequence}`));
+  };
+  await render();
+  state.taskStream = new EventSource(`/v1/tasks/${taskId}/stream`);
+  state.taskStream.addEventListener("task", () => render().catch(() => {}));
+  state.taskStream.addEventListener("end", () => { render().catch(() => {}); stopTaskStream(); });
+  state.taskStream.onerror = () => stopTaskStream();
+}
+$("#task-cancel").addEventListener("click", guard("#task-message", async () => {
+  await post(`/v1/tasks/${$("#task-detail").dataset.taskId}/cancel`);
+  await openTask($("#task-detail").dataset.taskId);
+  await loadTasks();
+}));
+
+// ---------------------------------------------------------------- approvals
+async function loadApprovals() {
+  setText("#approvals-note", state.isAdmin ? "" : "Sign in with the admin token to approve or reject. You can still inspect pending actions.");
+  const { items } = await api("/v1/tasks?status=awaiting_approval&limit=50");
+  const pendings = await Promise.all(items.map((t) => api(`/v1/tasks/${t.id}/pending-approval`).then((p) => ({ task: t, pending: p })).catch(() => null)));
+  listOf("#approvals-list", pendings.filter(Boolean), ({ task, pending }) => {
+    const args = JSON.stringify(pending.action.arguments);
+    const decide = (verb) => guard("#approvals-note", async () => {
+      await post(`/v1/tasks/${task.id}/steps/${pending.step_id}/${verb}`, { reason: `${verb} via dashboard` });
+      await loadApprovals();
+      await refreshHealth();
+    });
+    return h("li", { class: "item", "data-testid": "approval-item" },
+      h("div", {}, h("strong", {}, `${pending.action.tool_name} — ${task.goal}`),
+        h("small", {}, `arguments: ${args}`), h("small", {}, `tier ${pending.action.tier} · step ${pending.step_id}`)),
+      h("div", { class: "row" },
+        state.isAdmin ? button("Approve", decide("approve"), "small", "approve") : null,
+        state.isAdmin ? button("Reject", decide("reject"), "secondary small", "reject") : null));
+  }, "Nothing is waiting for approval.");
+}
+$("#approvals-reload").addEventListener("click", guard("#approvals-note", loadApprovals));
+
+// ---------------------------------------------------------------- tools, workers, audit, settings
+async function loadTools() {
+  const { tools } = await api("/v1/tools");
+  listOf("#tools-list", tools, (t) => row(t.name, `${t.description} · ${t.permission_tier}`, t.read_only ? "READ ONLY" : "WRITE"));
+}
+async function loadWorkers() {
+  const data = await api("/v1/workers");
+  const items = [{ title: `embedded: ${data.embedded.worker_id}`, detail: data.embedded.enabled ? "enabled" : "disabled in configuration", pill: data.embedded.running ? "running" : "stopped" },
+    ...data.leased.map((w) => ({ title: w.worker_id, detail: `${w.tasks} active task(s) · lease until ${w.lease_expires_at}`, pill: w.lease_active ? "lease active" : "lease expired" }))];
+  if (data.emergency_stop) items.push({ title: "Emergency stop", detail: "Workers are refused new claims and heartbeats.", pill: "STOPPED" });
+  listOf("#workers-list", items, (w) => row(w.title, w.detail, w.pill));
+}
+$("#workers-reload").addEventListener("click", guard("#workers-list", loadWorkers));
+async function loadAudit() {
+  const type = $("#audit-type").value.trim();
+  const { items } = await api(`/v1/audit/events?limit=50${type ? `&event_type=${encodeURIComponent(type)}` : ""}`);
+  listOf("#audit-list", items, (e) => row(`${e.event_type} — ${e.subject}`, `${e.actor} · ${new Date(e.created_at).toLocaleString()}`, `#${e.sequence}`));
+}
+$("#audit-reload").addEventListener("click", guard("#audit-verify-result", loadAudit));
+$("#audit-verify").addEventListener("click", guard("#audit-verify-result", async () => {
+  const result = await api("/v1/audit/verify");
+  setText("#audit-verify-result", result.valid ? `Chain valid (${result.events_checked} events).` : `CHAIN BROKEN: ${result.reason}`);
+}));
+async function loadSettings() {
+  const s = await api("/v1/settings");
+  const entries = [
+    ["environment", s.environment], ["planner", s.planner], ["embedded worker", s.embedded_worker], ["model", s.model],
+    ["rate limit", `${s.rate_limit.requests} per ${s.rate_limit.window_seconds}s`],
+    ["body limits", `${s.limits.json_body_bytes} B json / ${s.limits.audio_body_bytes} B audio`],
+    ["memory ttl (session/standard/long)", `${s.memory.session_ttl_seconds}/${s.memory.standard_ttl_seconds}/${s.memory.long_term_ttl_seconds}`],
+    ["memory encryption key", s.memory.encryption_configured ? "configured" : "not configured"],
+    ["semantic retrieval", s.memory.semantic_retrieval ? "enabled" : "disabled"],
+    ["session idle/absolute", `${s.session.idle_seconds}s / ${s.session.absolute_seconds}s`],
+    ["secure cookie", s.session.secure_cookie], ["emergency stop", s.emergency_stop_active ? "ACTIVE" : "inactive"],
+  ];
+  listOf("#settings-list", entries, ([k, v]) => row(k, String(v)));
+  try {
+    const model = await api("/v1/models/health");
+    $("#settings-list").append(row("model provider", model.reachable ? `reachable · model ${model.model_installed ? "installed" : "NOT installed"}` : "unreachable", model.provider));
+  } catch (error) { if (error instanceof AuthRequired) throw error; }
+}
+
+// ---------------------------------------------------------------- memory
+async function searchMemory() {
+  const query = encodeURIComponent($("#memory-query").value);
+  const { items } = await api(`/v1/memory?q=${query}&limit=20`);
+  listOf("#memory-results", items, (m) => {
+    const actions = [button("Delete", guard("#memory-message", async () => {
+      await del(`/v1/memory/${m.id}`);
+      const proof = await api(`/v1/memory/${m.id}/verify-deleted`);
+      setText("#memory-message", proof.clean ? `Memory ${m.id} deleted from store, index and cache.` : `Memory ${m.id} still present somewhere!`);
+      await searchMemory();
+    }), "secondary small", "memory-delete")];
+    if (m.sensitive && state.isAdmin) actions.unshift(button("Reveal", guard("#memory-message", async () => {
+      const revealed = await api(`/v1/memory/${m.id}/reveal`);
+      setText("#memory-message", `Memory ${m.id}: ${revealed.content}`);
+    }), "secondary small", "memory-reveal"));
+    return row(m.content, `${m.kind} · ${m.source} · expires ${m.expires_at || "never"}${m.sensitive ? " · encrypted" : ""}`, m.retention, actions);
+  }, "No matching memories.");
+}
+$("#memory-search-form").addEventListener("submit", guard("#memory-message", (event) => { event.preventDefault(); return searchMemory(); }));
+$("#memory-form").addEventListener("submit", guard("#memory-message", async (event) => {
+  event.preventDefault();
+  const saved = await post("/v1/memory", {
+    content: $("#memory-content").value, kind: "episodic", source: "web-ui",
+    retention: $("#memory-retention").value, sensitive: $("#memory-sensitive").checked,
+  });
+  $("#memory-content").value = "";
+  $("#memory-sensitive").checked = false;  // never carry "sensitive" over to the next note
+  setText("#memory-message", `Saved memory ${saved.id}${saved.sensitive ? " (encrypted)" : ""}.`);
+  await searchMemory();
+}));
+
+// ---------------------------------------------------------------- emergency stop
+async function loadEmergency() {
+  const disabled = !state.isAdmin;
+  ["#estop-on", "#estop-off", "#estop-reason"].forEach((id) => { $(id).disabled = disabled; });
+  if (disabled) {
+    const s = await api("/v1/settings");
+    setText("#estop-state", s.emergency_stop_active ? "ACTIVE" : "inactive");
+    setText("#estop-message", "Sign in with the admin token to change the emergency stop.");
+    return;
+  }
+  const status = await api("/v1/emergency-stop");
+  setText("#estop-state", status.active ? "ACTIVE" : "inactive");
+  $("#estop-state").classList.toggle("danger", status.active);
+}
+$("#estop-on").addEventListener("click", guard("#estop-message", async () => {
+  const reason = $("#estop-reason").value.trim();
+  await post("/v1/emergency-stop", reason ? { reason } : {});
+  setText("#estop-message", "Emergency stop activated.");
+  await loadEmergency();
+  await refreshHealth();
+}));
+$("#estop-off").addEventListener("click", guard("#estop-message", async () => {
+  const reason = $("#estop-reason").value.trim();
+  await del("/v1/emergency-stop", reason ? { reason } : undefined);
+  setText("#estop-message", "Emergency stop released.");
+  await loadEmergency();
+  await refreshHealth();
+}));
+
+// ---------------------------------------------------------------- boot
+(async function boot() {
+  try {
+    const response = await fetch("/v1/session", { credentials: "same-origin" });
+    if (!response.ok) return showLogin();
+    await enterApp(await response.json());
+  } catch (_) { showLogin(); }
+})();
