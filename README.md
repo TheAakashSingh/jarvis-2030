@@ -30,7 +30,8 @@ Python 3.12 is recommended; CI covers 3.11 and 3.12.
 - **Web interface:** local dashboard for task intake, status, registered tools and memory search/creation. It is served by the API when `apps/web` is present.
 - **LangGraph:** stateful workflow engine; every tool call returns through JARVIS policy.
 - **MCP:** standard protocol adapter exposing only JARVIS-registered capabilities.
-- **Approval store:** internal, one-time, expiry-bound approval records tied to a canonical action digest. It is not exposed as an unauthenticated approval endpoint.
+- **Approval store:** token-authenticated issuance and consumption (`JARVIS_ADMIN_TOKEN`), one-time expiry-bound records tied to the exact action proposal, and registry-side atomic consumption. The admin token is a single trusted principal, not a multi-user identity system.
+- **Emergency stop:** authenticated `GET/POST/DELETE /v1/emergency-stop` controls a persisted local stop marker; it blocks non-observe capability execution.
 - **Audit log:** local append-only, hash-chained task and tool events; integrity can be checked with `GET /v1/audit/verify`.
 - **Memory:** SQLite local mode by default; optional SQLAlchemy PostgreSQL backend selected with `JARVIS_DATABASE_URL`. Apply schema changes using `alembic upgrade head`.
 - **OpenHands:** vendored coding-worker source; isolated Agent Server adapter is not enabled.
