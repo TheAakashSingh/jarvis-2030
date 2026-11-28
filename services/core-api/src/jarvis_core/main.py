@@ -5,6 +5,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Query
 
 from jarvis_core.agents import agent_catalog
+from jarvis_core.audit import AuditLog
 from jarvis_core.capabilities import build_core_registry
 from jarvis_core.config import settings
 from jarvis_core.langgraph_adapter import build_supervisor_graph
@@ -22,15 +23,16 @@ from jarvis_core.system_tools import system_health
 
 app = FastAPI(
     title="JARVIS 2030 Core API",
-    version="0.6.0",
+    version="0.7.0",
     description=(
-        "JARVIS control plane with durable task intake and policy-gated "
-        "read-only capabilities."
+        "JARVIS control plane with durable task intake, hash-chained audit "
+        "and policy-gated read-only capabilities."
     ),
 )
-orchestrator = TaskOrchestrator(settings.task_db_path)
+audit_log = AuditLog(settings.audit_db_path)
+orchestrator = TaskOrchestrator(settings.task_db_path, audit_log)
 memory_store = SQLiteMemoryStore(settings.memory_db_path)
-tool_registry = build_core_registry(memory_store)
+tool_registry = build_core_registry(memory_store, audit_log)
 
 
 @app.get("/health", tags=["system"])
@@ -42,9 +44,14 @@ async def health() -> dict[str, str]:
 async def system_info() -> dict[str, str]:
     return {
         "name": "JARVIS 2030",
-        "stage": "durable-control-plane",
+        "stage": "audited-control-plane",
         "execution": "policy_gated_read_only_tools",
     }
+
+
+@app.get("/v1/audit/verify", tags=["security"])
+async def verify_audit_log() -> dict[str, object]:
+    return audit_log.verify()
 
 
 @app.get("/v1/agents", tags=["agents"])

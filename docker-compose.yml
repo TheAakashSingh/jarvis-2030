@@ -7,6 +7,7 @@ services:
     environment:
       JARVIS_MEMORY_DB_PATH: /data/jarvis.db
       JARVIS_TASK_DB_PATH: /data/tasks.db
+      JARVIS_AUDIT_DB_PATH: /data/audit.db
       JARVIS_OLLAMA_BASE_URL: http://host.docker.internal:11434
     ports:
       - "127.0.0.1:8000:8000"

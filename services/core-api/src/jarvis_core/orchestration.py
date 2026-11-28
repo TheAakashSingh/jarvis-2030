@@ -3,14 +3,18 @@ import sqlite3
 from pathlib import Path
 from uuid import UUID
 
+from jarvis_core.audit import AuditLog
 from jarvis_core.schemas import TaskRecord, TaskStatus
 
 
 class TaskOrchestrator:
     """Durable task intake and safe cancellation; it deliberately does not dispatch workers."""
 
-    def __init__(self, database_path: str = "./data/tasks.db") -> None:
+    def __init__(
+        self, database_path: str = "./data/tasks.db", audit_log: AuditLog | None = None
+    ) -> None:
         self.database_path = database_path
+        self.audit_log = audit_log
         Path(database_path).expanduser().parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as connection:
             connection.execute(
@@ -55,6 +59,11 @@ class TaskOrchestrator:
                     task.note,
                 ),
             )
+        if self.audit_log is not None:
+            self.audit_log.append(
+                "task.accepted", "jarvis-core", str(task.id),
+                {"goal_length": len(task.goal), "constraints_count": len(task.constraints)},
+            )
         return task
 
     def get(self, task_id: UUID) -> TaskRecord | None:
@@ -89,6 +98,8 @@ class TaskOrchestrator:
                 "UPDATE tasks SET status = ?, updated_at = ?, note = ? WHERE id = ?",
                 (task.status.value, task.updated_at.isoformat(), task.note, str(task.id)),
             )
+        if self.audit_log is not None:
+            self.audit_log.append("task.cancelled", "jarvis-core", str(task.id))
         return task
 
     @staticmethod

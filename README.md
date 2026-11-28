@@ -1,8 +1,8 @@
 # JARVIS 2030
 
-A hybrid, local-first, cloud-assisted and distributed personal AI platform. JARVIS owns orchestration, identity, permissions, approvals, memory lifecycle, tool registry and verification. External projects are isolated capability providers—not independent supervisors.
+A hybrid, local-first, cloud-assisted and distributed personal AI platform. JARVIS owns orchestration, identity, permissions, approvals, memory lifecycle, tool registry, audit and verification. External projects are isolated capability providers—not independent supervisors.
 
-> **Status:** Durable control-plane foundation. LangGraph executes policy-gated workflows, MCP exposes the same registry, SQLite persists task intake and cancellation, and an internal one-time approval store binds approvals to exact action parameters. OpenHands, Browser Use and voice source are vendored but runtime workers remain disabled. This is not a finished autonomous agent or AGI system.
+> **Status:** Audited control-plane foundation. LangGraph executes policy-gated workflows, MCP exposes the same registry, SQLite persists task intake and cancellation, internal one-time approvals bind to exact action parameters, and tool/task lifecycle events are recorded in a hash-chained audit log. OpenHands, Browser Use and voice source are vendored but runtime workers remain disabled. This is not a finished autonomous agent or AGI system.
 
 ## Locked product architecture
 
@@ -26,10 +26,11 @@ Python 3.12 is recommended; CI covers 3.11 and 3.12.
 
 ## Architecture
 
-- **JARVIS Core API:** control plane, policy evaluator, capability registry, durable task lifecycle and memory.
+- **JARVIS Core API:** control plane, policy evaluator, capability registry, durable task lifecycle, memory and audit.
 - **LangGraph:** stateful workflow engine; every tool call returns through JARVIS policy.
 - **MCP:** standard protocol adapter exposing only JARVIS-registered capabilities.
 - **Approval store:** internal, one-time, expiry-bound approval records tied to a canonical action digest. It is not exposed as an unauthenticated approval endpoint.
+- **Audit log:** local append-only, hash-chained task and tool events; integrity can be checked with `GET /v1/audit/verify`.
 - **OpenHands:** vendored coding-worker source; isolated Agent Server adapter is not enabled.
 - **Browser Use:** vendored browser-worker source; dedicated profile and domain/approval policy are not enabled.
 - **Voice:** openWakeWord and faster-whisper source; audio runtime and TTS are not enabled.
@@ -39,6 +40,7 @@ Python 3.12 is recommended; CI covers 3.11 and 3.12.
 
 - `GET /health` — liveness.
 - `GET /v1/system` — runtime stage.
+- `GET /v1/audit/verify` — verify local audit-chain integrity.
 - `GET /v1/agents` — truthful adapter readiness.
 - `GET /v1/tools` — registered tool schemas.
 - `POST /v1/tools/{tool_name}/invoke` — policy-gated capability invocation.
@@ -54,8 +56,8 @@ Run the MCP stdio adapter separately with `jarvis-mcp`. Optional local model: `o
 
 ## Safety and deployment
 
-Only `system.health` and bounded `memory.search` are registered initially. There is no arbitrary shell, filesystem write, browser action, coding execution or deployment capability. The API binds to localhost by default. Do not expose it publicly without authentication, authorization, TLS, rate limiting, secret management, audit hardening and a threat-model review.
+Only `system.health` and bounded `memory.search` are registered initially. There is no arbitrary shell, filesystem write, browser action, coding execution or deployment capability. The API binds to localhost by default. Do not expose it publicly without authentication, authorization, TLS, rate limiting, secret management and audit hardening.
 
-SQLite task and approval persistence are local single-node foundations, not a distributed queue or production identity system. Approval records must only be issued by an authenticated trusted application boundary; no public approval endpoint is exposed yet. Task cancellation applies before worker dispatch because worker dispatch is intentionally disabled.
+SQLite task, approval and audit persistence are local single-node foundations, not a distributed queue or production identity system. Approval records must only be issued by an authenticated trusted application boundary; no public approval endpoint is exposed yet. Task cancellation applies before worker dispatch because worker dispatch is intentionally disabled.
 
 See [Integration Status](docs/INTEGRATION_STATUS.md), [Security](docs/SECURITY.md), [Threat Model](docs/THREAT_MODEL.md), [Upstream Adoption Plan](docs/UPSTREAM_ADOPTION_PLAN.md) and [Roadmap](docs/ROADMAP.md).

@@ -1,7 +1,10 @@
 from collections.abc import Callable
 from dataclasses import dataclass
+import hashlib
+import json
 from typing import Any
 
+from jarvis_core.audit import AuditLog
 from jarvis_core.memory import SQLiteMemoryStore
 from jarvis_core.security import ActionProposal, PermissionTier, evaluate_action
 from jarvis_core.system_tools import system_health
@@ -22,8 +25,17 @@ class ToolSpec:
 class ToolRegistry:
     """JARVIS-owned capability registry. Every invocation passes through policy."""
 
-    def __init__(self) -> None:
+    def __init__(self, audit_log: AuditLog | None = None) -> None:
         self._tools: dict[str, ToolSpec] = {}
+        self._audit_log = audit_log
+
+    def _audit(
+        self, event_type: str, name: str, details: dict[str, Any] | None = None
+    ) -> None:
+        if self._audit_log is not None:
+            self._audit_log.append(
+                event_type, actor="jarvis-core", subject=name, details=details
+            )
 
     def register(self, spec: ToolSpec) -> None:
         if spec.name in self._tools:
@@ -45,8 +57,13 @@ class ToolRegistry:
     def invoke(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
         spec = self._tools.get(name)
         if spec is None:
+            self._audit("tool.unknown", name)
             raise KeyError(f"Unknown tool: {name}")
         payload = arguments or {}
+        encoded = json.dumps(
+            payload, sort_keys=True, separators=(",", ":"), default=str
+        ).encode("utf-8")
+        arguments_digest = hashlib.sha256(encoded).hexdigest()
         decision = evaluate_action(
             ActionProposal(
                 tool_name=spec.name,
@@ -56,8 +73,23 @@ class ToolRegistry:
             )
         )
         if not decision.allowed:
+            self._audit(
+                "tool.denied", spec.name,
+                {"arguments_sha256": arguments_digest, "reason": decision.reason},
+            )
             raise PermissionError(decision.reason)
-        result = spec.handler(payload)
+        try:
+            result = spec.handler(payload)
+        except Exception as exc:
+            self._audit(
+                "tool.failed", spec.name,
+                {"arguments_sha256": arguments_digest, "error_type": type(exc).__name__},
+            )
+            raise
+        self._audit(
+            "tool.completed", spec.name,
+            {"arguments_sha256": arguments_digest},
+        )
         return {
             "tool": spec.name,
             "result": result,
@@ -65,8 +97,10 @@ class ToolRegistry:
         }
 
 
-def build_core_registry(memory_store: SQLiteMemoryStore) -> ToolRegistry:
-    registry = ToolRegistry()
+def build_core_registry(
+    memory_store: SQLiteMemoryStore, audit_log: AuditLog | None = None
+) -> ToolRegistry:
+    registry = ToolRegistry(audit_log)
 
     def health_handler(arguments: dict[str, Any]) -> dict[str, Any]:
         if arguments:
