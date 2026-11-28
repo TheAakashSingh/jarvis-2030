@@ -71,6 +71,29 @@ class SQLAlchemyMemoryStore:
             "created_at": created_at.isoformat(),
         }
 
+    def export_all(self, limit: int = 1000, offset: int = 0) -> list[dict[str, Any]]:
+        statement = (
+            select(memories_table)
+            .order_by(memories_table.c.id.asc())
+            .limit(limit)
+            .offset(offset)
+        )
+        with self.engine.connect() as connection:
+            rows = connection.execute(statement).mappings().all()
+        return [
+            {**dict(row), "created_at": row["created_at"].isoformat()}
+            for row in rows
+        ]
+
+    def delete(self, memory_id: int) -> bool:
+        from sqlalchemy import delete
+
+        with self.engine.begin() as connection:
+            result = connection.execute(
+                delete(memories_table).where(memories_table.c.id == memory_id)
+            )
+        return result.rowcount == 1
+
     def search(self, query: str = "", limit: int = 20) -> list[dict[str, Any]]:
         statement = select(memories_table).order_by(memories_table.c.id.desc()).limit(limit)
         if query:

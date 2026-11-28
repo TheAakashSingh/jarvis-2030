@@ -166,7 +166,35 @@ async def ollama_generate(request: ModelRequest) -> dict[str, str | bool]:
 
 @app.post("/v1/memory", status_code=201, tags=["memory"])
 async def create_memory(record: MemoryCreate) -> dict[str, object]:
-    return memory_store.add(record)
+    saved = memory_store.add(record)
+    audit_log.append(
+        "memory.created",
+        "local-user",
+        str(saved["id"]),
+        {"kind": record.kind, "source": record.source, "retention": record.retention},
+    )
+    return saved
+
+
+@app.get("/v1/memory/export", tags=["memory"])
+async def export_memory(
+    limit: Annotated[int, Query(ge=1, le=10000)] = 1000,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> dict[str, object]:
+    items = memory_store.export_all(limit=limit, offset=offset)
+    audit_log.append(
+        "memory.exported", "local-user", "memory-store",
+        {"count": len(items), "limit": limit, "offset": offset},
+    )
+    return {"items": items, "count": len(items), "limit": limit, "offset": offset}
+
+
+@app.delete("/v1/memory/{memory_id}", tags=["memory"])
+async def delete_memory(memory_id: int) -> dict[str, object]:
+    if not memory_store.delete(memory_id):
+        raise HTTPException(status_code=404, detail="Memory record not found")
+    audit_log.append("memory.deleted", "local-user", str(memory_id))
+    return {"deleted": True, "id": memory_id}
 
 
 @app.get("/v1/memory", tags=["memory"])

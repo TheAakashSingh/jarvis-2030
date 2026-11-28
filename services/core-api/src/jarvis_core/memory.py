@@ -64,6 +64,26 @@ class SQLiteMemoryStore:
             connection.close()
         return {"id": memory_id, **record.model_dump(), "created_at": created_at}
 
+    def export_all(self, limit: int = 1000, offset: int = 0) -> list[dict[str, Any]]:
+        connection = self._connect()
+        try:
+            rows = connection.execute(
+                "SELECT * FROM memories ORDER BY id ASC LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+            return [dict(row) for row in rows]
+        finally:
+            connection.close()
+
+    def delete(self, memory_id: int) -> bool:
+        connection = self._connect()
+        try:
+            cursor = connection.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
+            connection.commit()
+            return cursor.rowcount == 1
+        finally:
+            connection.close()
+
     def search(self, query: str = "", limit: int = 20) -> list[dict[str, Any]]:
         connection = self._connect()
         try:

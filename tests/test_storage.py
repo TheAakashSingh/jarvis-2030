@@ -43,3 +43,17 @@ def test_postgres_url_uses_psycopg_three():
     assert normalize_database_url("postgresql://user:pass@db/jarvis") == (
         "postgresql+psycopg://user:pass@db/jarvis"
     )
+
+
+def test_sqlalchemy_memory_export_and_delete(tmp_path):
+    database_url = f"sqlite:///{tmp_path / 'memory.db'}"
+    engine = create_engine(database_url)
+    memory_metadata.create_all(engine)
+    store = SQLAlchemyMemoryStore(database_url, engine=engine)
+    first = store.add(MemoryCreate(content="first"))
+    second = store.add(MemoryCreate(content="second"))
+
+    assert [item["content"] for item in store.export_all(limit=1, offset=1)] == ["second"]
+    assert store.delete(first["id"]) is True
+    assert store.delete(first["id"]) is False
+    assert [item["id"] for item in store.export_all()] == [second["id"]]
