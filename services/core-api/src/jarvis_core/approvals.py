@@ -1,6 +1,8 @@
 import hashlib
 import json
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -42,10 +44,16 @@ class ApprovalStore:
                 "CREATE INDEX IF NOT EXISTS idx_approvals_digest ON approvals(action_digest)"
             )
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        """Yield a connection that commits or rolls back on exit and is always closed."""
         connection = sqlite3.connect(self.database_path, timeout=10, isolation_level=None)
         connection.row_factory = sqlite3.Row
-        return connection
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
 
     @staticmethod
     def digest(action: ActionProposal) -> str:

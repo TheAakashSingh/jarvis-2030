@@ -3,6 +3,8 @@ import hashlib
 import json
 import pathlib
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 import typing
 
 
@@ -34,10 +36,16 @@ class AuditLog:
                 """
             )
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        """Yield a connection that commits or rolls back on exit and is always closed."""
         connection = sqlite3.connect(self.database_path, timeout=10, isolation_level=None)
         connection.row_factory = sqlite3.Row
-        return connection
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
 
     @staticmethod
     def _hash(payload: dict[str, typing.Any]) -> str:

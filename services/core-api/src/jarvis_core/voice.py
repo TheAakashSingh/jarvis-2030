@@ -63,7 +63,7 @@ class VoiceTranscriber:
             beam_size=3,
             vad_filter=True,
         )
-        transcript_segments = [
+        transcript_segments: list[dict[str, Any]] = [
             {
                 "start": float(segment.start),
                 "end": float(segment.end),
@@ -72,7 +72,7 @@ class VoiceTranscriber:
             for segment in segments
         ]
         return {
-            "text": " ".join(item["text"] for item in transcript_segments).strip(),
+            "text": " ".join(str(item["text"]) for item in transcript_segments).strip(),
             "language": getattr(info, "language", None),
             "language_probability": getattr(info, "language_probability", None),
             "segments": transcript_segments,

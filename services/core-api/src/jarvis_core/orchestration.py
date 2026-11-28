@@ -1,5 +1,7 @@
 import json
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
@@ -77,10 +79,16 @@ class TaskOrchestrator:
                 "CREATE INDEX IF NOT EXISTS idx_tasks_dispatch ON tasks(status, created_at)"
             )
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        """Yield a connection that commits or rolls back on exit and is always closed."""
         connection = sqlite3.connect(self.database_path, timeout=10, isolation_level=None)
         connection.row_factory = sqlite3.Row
-        return connection
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
 
     def _audit(
         self, event: str, task_id: UUID, details: dict[str, object], actor: str = SYSTEM_ACTOR

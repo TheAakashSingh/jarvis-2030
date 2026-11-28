@@ -64,7 +64,10 @@ class SQLAlchemyMemoryStore:
         }
         with self.engine.begin() as connection:
             result = connection.execute(insert(memories_table).values(**values))
-            memory_id = result.inserted_primary_key[0]
+            primary_key = result.inserted_primary_key
+            if primary_key is None:
+                raise RuntimeError("Database did not return a primary key for the new memory")
+            memory_id = primary_key[0]
         return {
             "id": memory_id,
             **{key: value for key, value in values.items() if key != "created_at"},
