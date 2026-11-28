@@ -1261,7 +1261,8 @@ async def chat_stream(
             return
         except httpx.HTTPStatusError as exc:
             # Status code only: never echo provider bodies or request URLs (they may hold keys).
-            yield _sse("error", {"detail": f"Model provider returned HTTP {exc.response.status_code}"})
+            status = exc.response.status_code
+            yield _sse("error", {"detail": f"Model provider returned HTTP {status}"})
             return
         except httpx.HTTPError:
             yield _sse("error", {"detail": "Local model provider is unavailable"})
