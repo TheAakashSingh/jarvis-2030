@@ -14,7 +14,7 @@ The product decisions are locked in [Final Architecture](FINAL_ARCHITECTURE.md):
 - [x] LangGraph adapter and MCP protocol adapter
 - [x] Local Ollama HTTP adapter (host runtime verification pending)
 - [x] Internal one-time approvals bound to canonical action digest and expiry
-- [ ] Authenticated approval issuance and consumption at a trusted boundary
+- [x] Authenticated approval issuance and consumption at a trusted boundary (single admin bearer principal; no multi-user/dual-control model yet)
 - [x] Idempotent task intake and persisted deadline/runtime/step budget metadata
 - [x] Local hash-chained audit event store for task and tool lifecycle events
 - [ ] Enforced task transition service, runtime budget enforcement and durable worker queue
