@@ -28,3 +28,41 @@ jobs:
         run: ruff check .
       - name: Test
         run: pytest
+
+  postgres-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: jarvis
+          POSTGRES_PASSWORD: jarvis
+          POSTGRES_DB: jarvis
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U jarvis -d jarvis"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      JARVIS_DATABASE_URL: postgresql+psycopg://jarvis:jarvis@localhost:5432/jarvis
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: python -m pip install -e ".[dev,storage]"
+      - name: Apply PostgreSQL migrations
+        run: alembic upgrade head
+      - name: Test live PostgreSQL persistence
+        run: pytest tests/test_postgres_live.py
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build container image
+        run: docker build --pull -t jarvis-2030:ci .
