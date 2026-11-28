@@ -8,8 +8,6 @@ from jarvis_core import main
 from jarvis_core.voice import InvalidAudio, VoiceTranscriber, validate_wav
 
 
-
-
 class FakeSegment:
     def __init__(self, start, end, text):
         self.start = start
@@ -93,9 +91,7 @@ def test_voice_transcription_endpoint_accepts_wav(monkeypatch, tmp_path):
 
 
 def test_voice_transcription_endpoint_rejects_wrong_content_type():
-    from jarvis_core.main import app
-
-    response = TestClient(app).post(
+    response = TestClient(main.app).post(
         "/v1/voice/transcribe",
         content=b"not wav",
         headers={"content-type": "application/octet-stream"},
