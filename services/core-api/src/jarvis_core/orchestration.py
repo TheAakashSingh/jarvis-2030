@@ -270,6 +270,17 @@ class TaskOrchestrator:
                     connection, str(task.id), "task.accepted", actor,
                     {"has_plan": plan is not None}, None, task.status.value,
                 )
+                if plan is not None:
+                    for position, plan_step in enumerate(plan.steps):
+                        connection.execute(
+                            "INSERT INTO task_steps (task_id, step_id, position, status) "
+                            "VALUES (?, ?, ?, 'pending')",
+                            (str(task.id), plan_step.id, position),
+                        )
+                    self._record_event(
+                        connection, str(task.id), "plan.created", actor,
+                        {"planner": plan.planner, "steps": len(plan.steps), "supplied": True},
+                    )
         except sqlite3.IntegrityError:
             if task.idempotency_key:
                 existing = self.get_by_idempotency_key(task.idempotency_key)

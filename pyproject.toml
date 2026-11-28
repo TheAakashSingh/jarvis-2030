@@ -33,6 +33,7 @@ dev = [
 
 [project.scripts]
 jarvis-mcp = "jarvis_core.mcp_server:main"
+jarvis-worker = "jarvis_core.worker:main"
 
 [tool.setuptools.packages.find]
 where = ["services/core-api/src"]

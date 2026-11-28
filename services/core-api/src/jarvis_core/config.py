@@ -38,6 +38,14 @@ class Settings(BaseSettings):
     max_json_body_bytes: int = 1_000_000
     max_audio_body_bytes: int = 5_000_000
 
+    # Task runtime. The embedded worker is opt-in so tests and tooling never race it.
+    local_worker_enabled: bool = False
+    worker_id: str = "local-worker"
+    worker_poll_seconds: float = 1.0
+    worker_lease_seconds: int = 30
+    worker_retry_base_seconds: float = 1.0
+    planner: str = "rule-based"  # "rule-based" or "ollama"
+
     database_url: str | None = None
     memory_db_path: str = "./data/jarvis.db"
     task_db_path: str = "./data/tasks.db"
@@ -76,6 +84,12 @@ class Settings(BaseSettings):
                 )
         if self.api_principal == self.admin_principal:
             raise ValueError("JARVIS_API_PRINCIPAL and JARVIS_ADMIN_PRINCIPAL must differ")
+        if self.planner not in {"rule-based", "ollama"}:
+            raise ValueError("JARVIS_PLANNER must be 'rule-based' or 'ollama'")
+        if not PRINCIPAL_PATTERN.fullmatch(self.worker_id):
+            raise ValueError("JARVIS_WORKER_ID must be 1-64 characters of [A-Za-z0-9._:@-]")
+        if not 5 <= self.worker_lease_seconds <= 300:
+            raise ValueError("JARVIS_WORKER_LEASE_SECONDS must be between 5 and 300")
         for name, number in (
             ("JARVIS_RATE_LIMIT_REQUESTS", self.rate_limit_requests),
             ("JARVIS_RATE_LIMIT_WINDOW_SECONDS", self.rate_limit_window_seconds),
