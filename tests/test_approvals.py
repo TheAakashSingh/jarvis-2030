@@ -45,13 +45,7 @@ def test_expired_approval_is_rejected(tmp_path):
 
 def test_issue_requires_principal_and_bounded_ttl(tmp_path):
     store = ApprovalStore(str(tmp_path / "approvals.db"))
-    try:
+    with pytest.raises(ValueError, match="approved_by"):
         store.issue(proposal(), approved_by=" ")
-        assert False, "blank approver should fail"
-    except ValueError:
-        pass
-    try:
+    with pytest.raises(ValueError, match="ttl_seconds"):
         store.issue(proposal(), approved_by="local-user", ttl_seconds=3601)
-        assert False, "oversized TTL should fail"
-    except ValueError:
-        pass
