@@ -1,5 +1,4 @@
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
 
 import pytest
 
@@ -99,7 +98,12 @@ def test_expired_lease_cannot_be_extended_by_old_worker(tmp_path):
 def test_task_budget_metadata_still_persists(tmp_path):
     queue = TaskOrchestrator(str(tmp_path / "tasks.db"))
     deadline = datetime.now(UTC) + timedelta(hours=2)
-    task = queue.accept(TaskRecord(goal="Persist budgets", deadline_at=deadline, max_runtime_seconds=900, max_steps=40))
+    task = queue.accept(
+        TaskRecord(
+            goal="Persist budgets", deadline_at=deadline,
+            max_runtime_seconds=900, max_steps=40,
+        )
+    )
     loaded = queue.get(task.id)
     assert loaded.deadline_at == deadline
     assert loaded.max_runtime_seconds == 900
