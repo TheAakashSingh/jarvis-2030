@@ -40,4 +40,12 @@ pytest
 ```
 
 ## Data and privacy
-SQLite data is stored at `JARVIS_MEMORY_DB_PATH` (default `./data/jarvis.db`). This MVP does not encrypt the database at rest or provide user authentication. Keep the API bound to loopback and do not store credentials or highly sensitive data. Back up the database before upgrades.
+SQLite data is stored at `JARVIS_MEMORY_DB_PATH` (default `./data/jarvis.db`). This MVP does not encrypt the database at rest. The API requires bearer authentication (`JARVIS_API_TOKEN`, `JARVIS_ADMIN_TOKEN`). Keep the API bound to loopback and do not store credentials or highly sensitive data. Back up the database before upgrades.
+
+## TLS and network exposure
+The API speaks plain HTTP and is meant to bind to loopback. For any remote access, terminate TLS
+at a reverse proxy (for example Caddy or nginx) on the same host, keep `JARVIS_HOST` on loopback,
+forward only the `/v1` and `/health` paths, and keep the proxy's own access policy in front of the
+bearer tokens. The per-client failed-login throttle keys on the TCP peer address, so behind a proxy
+it sees the proxy; configure rate limiting at the proxy as well. Do not expose the API publicly
+until the security acceptance items in `docs/TRACEABILITY.md` are complete.

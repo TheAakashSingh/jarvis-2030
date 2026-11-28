@@ -47,14 +47,18 @@ class ToolRegistry:
             "1", "true", "yes", "on"
         }
 
-    def set_emergency_stop(self, enabled: bool, actor: str) -> None:
+    def set_emergency_stop(
+        self, enabled: bool, actor: str, reason: str | None = None
+    ) -> None:
         if enabled:
             self._emergency_stop_path.parent.mkdir(parents=True, exist_ok=True)
             self._emergency_stop_path.write_text("Emergency stop activated", encoding="utf-8")
         else:
             self._emergency_stop_path.unlink(missing_ok=True)
         event = "emergency_stop.activated" if enabled else "emergency_stop.released"
-        self._audit(event, "emergency-stop", {"enabled": enabled}, actor=actor)
+        self._audit(
+            event, "emergency-stop", {"enabled": enabled, "reason": reason}, actor=actor
+        )
 
     def _audit(
         self,

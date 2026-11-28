@@ -24,6 +24,7 @@ from jarvis_core.memory import MemoryCreate, build_memory_store
 from jarvis_core.orchestration import IdempotencyConflict, TaskOrchestrator
 from jarvis_core.providers import ModelRequest, OllamaProvider
 from jarvis_core.schemas import (
+    EmergencyStopRequest,
     SupervisorExecutionRequest,
     TaskRecord,
     TaskRequest,
@@ -149,17 +150,17 @@ async def emergency_stop_status(
 
 @app.post("/v1/emergency-stop", tags=["security"])
 async def activate_emergency_stop(
-    principal: AdminPrincipal,
+    principal: AdminPrincipal, request: EmergencyStopRequest | None = None
 ) -> dict[str, object]:
-    tool_registry.set_emergency_stop(True, principal)
+    tool_registry.set_emergency_stop(True, principal, request.reason if request else None)
     return {"active": True}
 
 
 @app.delete("/v1/emergency-stop", tags=["security"])
 async def release_emergency_stop(
-    principal: AdminPrincipal,
+    principal: AdminPrincipal, request: EmergencyStopRequest | None = None
 ) -> dict[str, object]:
-    tool_registry.set_emergency_stop(False, principal)
+    tool_registry.set_emergency_stop(False, principal, request.reason if request else None)
     return {"active": tool_registry.emergency_stopped}
 
 

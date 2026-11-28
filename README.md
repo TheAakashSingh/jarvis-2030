@@ -2,7 +2,7 @@
 
 A hybrid, local-first, cloud-assisted and distributed personal AI platform. JARVIS owns orchestration, identity, permissions, approvals, memory lifecycle, tool registry, audit and verification. External projects are isolated capability providers—not independent supervisors.
 
-> **Status:** Audited control-plane foundation with authenticated general API access when configured, authenticated one-time approvals, registry-enforced approval consumption for sensitive capability tiers, and a persisted local emergency stop. Only read-only capabilities are registered in production today; sensitive execution is covered by registry tests, not enabled tools. Worker dispatch, desktop control, distributed execution and production hardening remain incomplete. This is not a finished autonomous agent or AGI system.
+> **Status:** Audited control-plane foundation with mandatory authenticated API access, authenticated one-time approvals, registry-enforced approval consumption for sensitive capability tiers, and a persisted local emergency stop. Only read-only capabilities are registered in production today; sensitive execution is covered by registry tests, not enabled tools. Worker dispatch, desktop control, distributed execution and production hardening remain incomplete. This is not a finished autonomous agent or AGI system.
 
 ## Locked product architecture
 
@@ -17,8 +17,11 @@ python3.12 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
 pip install -e ".[dev,orchestration,mcp,storage]"
-ruff check .
-pytest
+scripts/verify.sh   # ruff, mypy, tests with coverage floor, pip-audit
+
+# Authentication is mandatory; the API will not start without these.
+export JARVIS_API_TOKEN="$(openssl rand -hex 32)"
+export JARVIS_ADMIN_TOKEN="$(openssl rand -hex 32)"
 uvicorn jarvis_core.main:app --reload --app-dir services/core-api/src
 ```
 
@@ -26,13 +29,14 @@ Python 3.12 is recommended; CI covers 3.11 and 3.12, a live PostgreSQL migration
 
 ## Authentication and local dashboard
 
-- The API binds to `127.0.0.1` by default. This is the recommended local-development mode.
-- If `JARVIS_HOST` is set to a non-loopback address, `JARVIS_API_TOKEN` is mandatory and must be at least 32 characters.
-- When configured, every general `/v1/*` route requires `Authorization: Bearer <JARVIS_API_TOKEN>`. `/health` remains available for liveness checks.
-- The approvals router and emergency-stop controls retain the separate `JARVIS_ADMIN_TOKEN` boundary.
+- Authentication is **mandatory** ([ADR 0002](docs/adr/0002-mandatory-authentication-and-principals.md)): the API refuses to start without `JARVIS_API_TOKEN` (>= 32 characters). There is no open loopback mode.
+- Every `/v1/*` route requires `Authorization: Bearer <JARVIS_API_TOKEN>`. Only `/health` is public.
+- Approvals, emergency stop and worker routes additionally require the separate `JARVIS_ADMIN_TOKEN` (also >= 32 characters and different from the API token).
+- Audit events record the configured `JARVIS_API_PRINCIPAL` / `JARVIS_ADMIN_PRINCIPAL`.
+- Failed logins, request rates and body sizes are limited (see `.env.example`).
 - The web dashboard prompts for the API token after a 401 and keeps it in tab-scoped `sessionStorage`; closing the tab clears it.
-- Generate a token locally with `openssl rand -hex 32`. Never commit it or put it in frontend source.
-- Do not expose the service publicly until TLS, secret management, rate limits, deployment proxy policy and a full security review are complete.
+- Generate tokens locally with `openssl rand -hex 32`. Never commit them or put them in frontend source.
+- Do not expose the service publicly until TLS, secret management, a deployment proxy policy and a full security review are complete.
 
 ## Architecture
 

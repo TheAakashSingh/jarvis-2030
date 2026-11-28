@@ -73,6 +73,12 @@ class WorkerFailureRequest(BaseModel):
     error_code: str = Field(min_length=1, max_length=80)
 
 
+class EmergencyStopRequest(BaseModel):
+    """Optional operator justification recorded in the audit trail."""
+
+    reason: str | None = Field(default=None, min_length=1, max_length=200)
+
+
 class ToolInvokeRequest(BaseModel):
     arguments: dict[str, object] = Field(default_factory=dict)
     approval_id: UUID | None = None

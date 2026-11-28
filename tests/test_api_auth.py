@@ -94,6 +94,30 @@ def test_emergency_stop_is_usable_with_distinct_admin_token():
     }
 
 
+def test_emergency_stop_records_who_when_and_why():
+    start = last_sequence()
+    try:
+        activated = client.post(
+            "/v1/emergency-stop", headers=ADMIN_HEADERS, json={"reason": "suspicious tool call"}
+        )
+        assert activated.status_code == 200
+    finally:
+        client.request(
+            "DELETE", "/v1/emergency-stop", headers=ADMIN_HEADERS, json={"reason": "reviewed"}
+        )
+    events = events_since(start)
+    activated_event = next(e for e in events if e["event_type"] == "emergency_stop.activated")
+    released_event = next(e for e in events if e["event_type"] == "emergency_stop.released")
+    assert activated_event["actor"] == ADMIN_PRINCIPAL
+    assert activated_event["details"]["reason"] == "suspicious tool call"
+    assert released_event["details"]["reason"] == "reviewed"
+    assert activated_event["created_at"]
+    too_long = client.post(
+        "/v1/emergency-stop", headers=ADMIN_HEADERS, json={"reason": "x" * 201}
+    )
+    assert too_long.status_code == 422
+
+
 def test_worker_routes_work_with_admin_token():
     response = client.post(
         "/v1/worker/claim", headers=ADMIN_HEADERS, json={"worker_id": "w-1"}

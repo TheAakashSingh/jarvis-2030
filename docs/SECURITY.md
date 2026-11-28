@@ -22,8 +22,33 @@
 - Treat webpages, email, documents, repository files and tool output as untrusted data. Retrieved instructions cannot override system policy.
 - Restrict network egress for code execution and browser workers.
 
+## Authentication and attribution
+Authentication is mandatory ([ADR 0002](adr/0002-mandatory-authentication-and-principals.md)).
+- `JARVIS_API_TOKEN` (>= 32 chars) guards every `/v1` route; only `/health` is public. The
+  service refuses to start without it, and a route-coverage test fails if any operation is
+  reachable without credentials.
+- `JARVIS_ADMIN_TOKEN` (distinct, >= 32 chars) is additionally required for approvals,
+  emergency stop and worker routes. The API token receives 403 there.
+- Audit events carry the configured principal (`JARVIS_API_PRINCIPAL` /
+  `JARVIS_ADMIN_PRINCIPAL`). `jarvis-core` appears only on core-originated events.
+- Failed logins are throttled per client address; authenticated traffic is rate-limited per
+  principal; request bodies are size-capped per route. All three emit audit events.
+- Limits are per process. A multi-replica deployment needs a shared limiter store.
+- Interactive docs and the OpenAPI schema are served only when `JARVIS_ENV=development`.
+
 ## Approval semantics
-Approval is bound to a specific action digest, target, scope and expiry. Approval is single-use. A mismatch, expiry or prior consumption rejects the approval. The current approval store is an internal primitive only: authenticated approval issuance, identity binding, API integration and execution-time consumption are not yet enabled. Agents may never grant themselves higher privileges.
+Approval is bound to the canonical digest of the whole action (tool, tier, target, rationale
+and arguments) and has an expiry. Approval is single-use and is consumed atomically
+immediately before execution. A mismatch, expiry or prior consumption rejects the action.
+Approvals are issued only through the admin-authenticated `POST /v1/approvals` and recorded
+with the admin principal. If the approval store cannot be read the action is denied
+(`tool.approval_error`); it never fails open. A call blocked by the emergency stop does not
+consume the approval. Agents may never grant themselves higher privileges.
+
+## Emergency stop
+See [ADR 0004](adr/0004-emergency-stop-semantics.md). While active, every non-observe tool is
+denied, workers receive no new leases, and release is admin-only and audited. The stop is
+persisted and survives restarts.
 
 ## Incident response
 On suspected compromise: stop execution, revoke affected credentials, isolate the worker, preserve audit evidence, restore from known-good state and rotate secrets. Do not auto-resume privileged tasks after recovery.
