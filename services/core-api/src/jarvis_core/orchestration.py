@@ -192,7 +192,9 @@ class TaskOrchestrator:
                 (TaskStatus.PLANNING.value, TaskStatus.RUNNING.value, now.isoformat()),
             ).fetchall()
             for row in rows:
-                deadline = datetime.fromisoformat(row["deadline_at"]) if row["deadline_at"] else None
+                deadline = (
+                    datetime.fromisoformat(row["deadline_at"]) if row["deadline_at"] else None
+                )
                 started = datetime.fromisoformat(row["started_at"]) if row["started_at"] else None
                 if deadline and deadline <= now:
                     connection.execute(
@@ -203,7 +205,10 @@ class TaskOrchestrator:
                     continue
                 if started and (now - started).total_seconds() >= row["max_runtime_seconds"]:
                     connection.execute(
-                        "UPDATE tasks SET status=?, updated_at=?, finished_at=?, lease_expires_at=NULL, note=? WHERE id=?",
+                        (
+                            "UPDATE tasks SET status=?, updated_at=?, finished_at=?, "
+                            "lease_expires_at=NULL, note=? WHERE id=?"
+                        ),
                         (TaskStatus.FAILED.value, now.isoformat(), now.isoformat(),
                          "Task exceeded its maximum runtime.", row["id"]),
                     )
@@ -215,7 +220,8 @@ class TaskOrchestrator:
                     WHERE id=?
                     """,
                     (TaskStatus.RUNNING.value, worker_id, lease_until.isoformat(),
-                     now.isoformat(), now.isoformat(), "Claimed by worker; execution is bounded by lease, deadline and step budget.",
+                     now.isoformat(), now.isoformat(),
+                     "Claimed by worker; execution is bounded by lease, deadline and step budget.",
                      row["id"]),
                 )
                 claimed_row = connection.execute(
@@ -253,13 +259,26 @@ class TaskOrchestrator:
             if expired:
                 reason = "Task deadline, runtime or step budget exceeded."
                 connection.execute(
-                    "UPDATE tasks SET status=?, updated_at=?, finished_at=?, lease_expires_at=NULL, note=? WHERE id=?",
-                    (TaskStatus.FAILED.value, now.isoformat(), now.isoformat(), reason, str(task_id)),
+                    (
+                        "UPDATE tasks SET status=?, updated_at=?, finished_at=?, "
+                        "lease_expires_at=NULL, note=? WHERE id=?"
+                    ),
+                    (
+                        TaskStatus.FAILED.value, now.isoformat(), now.isoformat(),
+                        reason, str(task_id),
+                    ),
                 )
             else:
                 connection.execute(
-                    "UPDATE tasks SET lease_expires_at=?, updated_at=?, steps_completed=steps_completed+1, note=? WHERE id=?",
-                    (lease_until.isoformat(), now.isoformat(), "Worker heartbeat accepted; one bounded progress step recorded.", str(task_id)),
+                    (
+                        "UPDATE tasks SET lease_expires_at=?, updated_at=?, "
+                        "steps_completed=steps_completed+1, note=? WHERE id=?"
+                    ),
+                    (
+                        lease_until.isoformat(), now.isoformat(),
+                        "Worker heartbeat accepted; one bounded progress step recorded.",
+                        str(task_id),
+                    ),
                 )
             connection.commit()
         task = self.get(task_id)
@@ -273,10 +292,16 @@ class TaskOrchestrator:
         })
         return task
 
-    def finish(self, task_id: UUID, worker_id: str, succeeded: bool, error_code: str | None = None) -> TaskRecord:
+    def finish(
+        self, task_id: UUID, worker_id: str, succeeded: bool,
+        error_code: str | None = None,
+    ) -> TaskRecord:
         now = datetime.now(UTC)
         status = TaskStatus.SUCCEEDED if succeeded else TaskStatus.FAILED
-        note = "Worker reported successful completion." if succeeded else f"Worker failed with code: {error_code or 'unspecified'}."
+        note = (
+            "Worker reported successful completion."
+            if succeeded else f"Worker failed with code: {error_code or 'unspecified'}."
+        )
         budget_exceeded = False
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -296,9 +321,10 @@ class TaskOrchestrator:
             ):
                 budget_exceeded = True
                 connection.execute(
-                    "UPDATE tasks SET status=?, updated_at=?, finished_at=?, lease_expires_at=NULL, note=? WHERE id=?",
+                    "UPDATE tasks SET status=?, updated_at=?, finished_at=?, lease_expires_at=NULL,\n                    note=? WHERE id=?",
                     (TaskStatus.FAILED.value, now.isoformat(), now.isoformat(),
-                     "Task lease, deadline or runtime budget expired before completion.", str(task_id)),
+                     "Task lease, deadline or runtime budget expired before completion.",
+                     str(task_id)),
                 )
             else:
                 connection.execute(
