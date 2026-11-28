@@ -1,4 +1,4 @@
-import datetime
+import datetime  # noqa: I001
 import hashlib
 import json
 import pathlib
@@ -37,7 +37,7 @@ class AuditLog:
         return connection
 
     @staticmethod
-    def _hash(payload: dict[str, Any]) -> str:
+    def _hash(payload: dict[str, typing.Any]) -> str:
         canonical = json.dumps(
             payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
         ).encode("utf-8")
