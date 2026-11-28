@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     memory_db_path: str = "./data/jarvis.db"
     task_db_path: str = "./data/tasks.db"
     approval_db_path: str = "./data/approvals.db"
+    emergency_stop_path: str = "./data/EMERGENCY_STOP"
     audit_db_path: str = "./data/audit.db"
 
 
