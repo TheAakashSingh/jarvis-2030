@@ -28,6 +28,13 @@ Updated: 2026-11-28
 | faster-whisper | Runtime disabled | Model lifecycle, CPU benchmarking, transcription API and push-to-talk path |
 | EricTechPro/Jarvis | Isolated AGPL-3.0 reference | Separate licence review; do not merge into proprietary core without compliance review |
 
+## Implemented governance controls
+
+- Token-authenticated approval issuance/consumption using `JARVIS_ADMIN_TOKEN` and `JARVIS_ADMIN_PRINCIPAL`.
+- Approval records are bound to the canonical action proposal and atomically consumed once by the capability registry; mismatches, expiry and replay are rejected.
+- Authenticated emergency-stop activate/status/release endpoints; the stop state is persisted as a local marker file and blocks non-observe capability execution.
+- Unit tests exercise sensitive invocation gating and emergency-stop behavior. No sensitive production capability is registered yet.
+
 ## Not yet implemented
 
 - Worker-backed task transitions, runtime budget enforcement and durable distributed queue.
