@@ -23,13 +23,15 @@ The product decisions are locked in [Final Architecture](FINAL_ARCHITECTURE.md):
 ## M2 — Memory and data governance
 - [x] SQLite memory with source, confidence and retention metadata
 - [x] SQLAlchemy persistence adapter, PostgreSQL psycopg driver selection and Alembic baseline migration
+- [x] Memory export and deletion endpoints with audit events
 - [ ] Live PostgreSQL migration and backup/restore verification
 - [ ] Provenance-aware semantic retrieval and evaluation
-- [ ] User export, deletion, retention enforcement and backup/restore tests
+- [ ] Retention enforcement and backup/restore tests
 
 ## M3 — Voice and desktop
 - [x] Wake-word and STT upstream sources vendored
-- [ ] Audio lifecycle, push-to-talk, wake-word and STT runtime
+- [x] Bounded WAV transcription API adapter with CPU-oriented faster-whisper configuration
+- [ ] Audio capture lifecycle, push-to-talk and wake-word runtime
 - [ ] TTS selection after licence and CPU benchmark
 - [ ] English/Hindi/Hinglish tests, privacy indicator and emergency stop
 - [ ] Tauri desktop shell and authenticated local API
@@ -38,7 +40,8 @@ The product decisions are locked in [Final Architecture](FINAL_ARCHITECTURE.md):
 - [ ] Typed workspace filesystem tools with path confinement
 - [ ] OpenHands coding worker in disposable isolated workspace
 - [ ] Browser Use worker with dedicated profile, domain allowlist and approvals
-- [ ] Web dashboard, authentication, session management and CSRF protections
+- [x] Local web dashboard for task intake, tool status and memory search/create
+- [ ] Web authentication, session management and CSRF protections
 - [ ] Screen context and user-authorised desktop input
 
 ## M5 — Distributed workers

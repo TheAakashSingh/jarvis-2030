@@ -14,6 +14,9 @@ Updated: 2026-11-28
 | MCP Python SDK | Integrated (bounded) | Optional stdio server exposes the same two registered read-only tools |
 | Ollama | Basic adapter | Non-streaming generation endpoint; actual local inference still needs machine verification |
 | PostgreSQL memory backend | Implemented (not live-verified) | Optional SQLAlchemy adapter, psycopg 3 URL handling and Alembic baseline; requires configured PostgreSQL service and migration run |
+| Memory export/delete | Implemented | Paginated export and delete endpoints; both write metadata-only audit events |
+| Local web dashboard | Implemented (local-only) | Static dashboard for task intake, registered tools, status and memory; API must remain loopback-only until auth is added |
+| WAV transcription adapter | Implemented (optional runtime) | Bounded mono 16 kHz PCM WAV endpoint; tested with injected model, faster-whisper inference requires optional dependency and host verification |
 
 ## Source vendored, runtime not enabled
 
@@ -29,8 +32,8 @@ Updated: 2026-11-28
 
 - Worker-backed task transitions, runtime budget enforcement and durable distributed queue.
 - Production authentication, per-user authorization and encrypted memory.
-- TTS and complete voice conversation loop.
-- Desktop shell, screen capture and computer-use permissions.
+- Wake-word runtime, microphone capture, TTS and complete voice conversation loop.
+- Tauri desktop shell, screen capture and computer-use permissions.
 - Distributed worker identity, mTLS, leases, heartbeats, cancellation and revocation.
 - Self-improvement pipeline with sandboxed evaluations and human-approved releases.
 
