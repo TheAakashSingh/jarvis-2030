@@ -1,3 +1,4 @@
+import hmac
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Annotated
@@ -7,6 +8,7 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from starlette.responses import JSONResponse
 
 from jarvis_core.agents import agent_catalog
 from jarvis_core.approval_api import _principal
@@ -31,10 +33,10 @@ from jarvis_core.voice import InvalidAudio, VoiceDependencyMissing, VoiceTranscr
 
 app = FastAPI(
     title="JARVIS 2030 Core API",
-    version="0.8.0",
+    version="0.9.0",
     description=(
-        "JARVIS control plane with durable task intake, hash-chained audit "
-        "and policy-gated read-only capabilities."
+        "JARVIS control plane with authenticated API access, durable task intake, "
+        "hash-chained audit and policy-gated capabilities."
     ),
 )
 app.include_router(approval_router)
@@ -52,6 +54,34 @@ tool_registry = build_core_registry(
 )
 
 
+@app.middleware("http")
+async def authenticate_api_requests(request: Request, call_next):
+    """Protect every general API route when an API token is configured.
+
+    Approval routes retain their separate admin-token dependency. Health and
+    OpenAPI endpoints remain available for local liveness/documentation checks.
+    Without an API token, Settings permits only loopback binding.
+    """
+    path = request.url.path
+    is_api = path.startswith("/v1/")
+    is_approval_api = path == "/v1/approvals" or path.startswith("/v1/approvals/")
+    if is_api and not is_approval_api and settings.api_token:
+        authorization = request.headers.get("authorization", "")
+        scheme, _, supplied = authorization.partition(" ")
+        if scheme.lower() != "bearer" or not supplied or not hmac.compare_digest(
+            supplied, settings.api_token
+        ):
+            return JSONResponse(
+                {"detail": "Bearer authentication required"},
+                status_code=401,
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        request.state.principal = "api-token"
+    elif is_api and not is_approval_api:
+        request.state.principal = "local-loopback"
+    return await call_next(request)
+
+
 @app.get("/health", tags=["system"])
 async def health() -> dict[str, str]:
     return {"status": "ok", "service": "jarvis-core-api"}
@@ -61,7 +91,7 @@ async def health() -> dict[str, str]:
 async def system_info() -> dict[str, str]:
     return {
         "name": "JARVIS 2030",
-        "stage": "audited-control-plane",
+        "stage": "authenticated-control-plane",
         "execution": "policy_gated_read_only_tools",
     }
 
@@ -93,7 +123,7 @@ async def transcribe_voice(request: Request) -> dict[str, object]:
 
     audit_log.append(
         "voice.transcribed",
-        "local-user",
+        getattr(request.state, "principal", "local-loopback"),
         "speech-input",
         {"language": result["language"], "text_length": len(result["text"])},
     )
@@ -245,11 +275,11 @@ async def ollama_generate(request: ModelRequest) -> dict[str, str | bool]:
 
 
 @app.post("/v1/memory", status_code=201, tags=["memory"])
-async def create_memory(record: MemoryCreate) -> dict[str, object]:
+async def create_memory(record: MemoryCreate, request: Request) -> dict[str, object]:
     saved = memory_store.add(record)
     audit_log.append(
         "memory.created",
-        "local-user",
+        getattr(request.state, "principal", "local-loopback"),
         str(saved["id"]),
         {"kind": record.kind, "source": record.source, "retention": record.retention},
     )
@@ -258,22 +288,25 @@ async def create_memory(record: MemoryCreate) -> dict[str, object]:
 
 @app.get("/v1/memory/export", tags=["memory"])
 async def export_memory(
+    request: Request,
     limit: Annotated[int, Query(ge=1, le=10000)] = 1000,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict[str, object]:
     items = memory_store.export_all(limit=limit, offset=offset)
     audit_log.append(
-        "memory.exported", "local-user", "memory-store",
-        {"count": len(items), "limit": limit, "offset": offset},
+        "memory.exported", getattr(request.state, "principal", "local-loopback"),
+        "memory-store", {"count": len(items), "limit": limit, "offset": offset},
     )
     return {"items": items, "count": len(items), "limit": limit, "offset": offset}
 
 
 @app.delete("/v1/memory/{memory_id}", tags=["memory"])
-async def delete_memory(memory_id: int) -> dict[str, object]:
+async def delete_memory(memory_id: int, request: Request) -> dict[str, object]:
     if not memory_store.delete(memory_id):
         raise HTTPException(status_code=404, detail="Memory record not found")
-    audit_log.append("memory.deleted", "local-user", str(memory_id))
+    audit_log.append(
+        "memory.deleted", getattr(request.state, "principal", "local-loopback"), str(memory_id)
+    )
     return {"deleted": True, "id": memory_id}
 
 
