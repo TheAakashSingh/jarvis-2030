@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from jarvis_core.orchestration import TaskOrchestrator
-from jarvis_core.schemas import TaskRecord, TaskStatus
+from jarvis_core.schemas import TaskRecord, TaskRequest, TaskStatus
 
 
 def test_worker_claim_heartbeat_and_complete(tmp_path):
@@ -113,4 +113,4 @@ def test_task_deadline_requires_timezone():
     from pydantic import ValidationError
 
     with pytest.raises(ValidationError):
-        TaskRecord(goal="Naive deadline", deadline_at=datetime(2030, 1, 1))
+        TaskRequest(goal="Naive deadline", deadline_at=datetime(2030, 1, 1))
