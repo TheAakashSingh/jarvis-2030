@@ -8,6 +8,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
+from jarvis_core.approval_api import router as approval_router
 from jarvis_core.agents import agent_catalog
 from jarvis_core.audit import AuditLog
 from jarvis_core.capabilities import build_core_registry
@@ -34,6 +35,8 @@ app = FastAPI(
         "and policy-gated read-only capabilities."
     ),
 )
+app.include_router(approval_router)
+
 audit_log = AuditLog(settings.audit_db_path)
 orchestrator = TaskOrchestrator(settings.task_db_path, audit_log)
 memory_store = build_memory_store(settings.memory_db_path, settings.database_url)
