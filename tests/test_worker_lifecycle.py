@@ -104,3 +104,9 @@ def test_task_budget_metadata_still_persists(tmp_path):
     assert loaded.deadline_at == deadline
     assert loaded.max_runtime_seconds == 900
     assert loaded.max_steps == 40
+
+def test_task_deadline_requires_timezone():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        TaskRecord(goal="Naive deadline", deadline_at=datetime(2030, 1, 1))
