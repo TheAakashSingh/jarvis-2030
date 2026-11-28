@@ -1,9 +1,9 @@
+import datetime
 import hashlib
 import json
+import pathlib
 import sqlite3
-from datetime import UTC, datetime
-from pathlib import Path
-from typing import Any
+import typing
 
 
 GENESIS_HASH = "0" * 64
@@ -14,7 +14,7 @@ class AuditLog:
 
     def __init__(self, database_path: str) -> None:
         self.database_path = database_path
-        Path(database_path).expanduser().parent.mkdir(parents=True, exist_ok=True)
+        pathlib.Path(database_path).expanduser().parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as connection:
             connection.execute(
                 """
@@ -48,14 +48,14 @@ class AuditLog:
         event_type: str,
         actor: str,
         subject: str,
-        details: dict[str, Any] | None = None,
+        details: dict[str, typing.Any] | None = None,
     ) -> dict[str, Any]:
         if not event_type.strip() or not actor.strip() or not subject.strip():
             raise ValueError("event_type, actor and subject are required")
         details_json = json.dumps(
             details or {}, sort_keys=True, separators=(",", ":"), ensure_ascii=False
         )
-        created_at = datetime.now(UTC).isoformat()
+        created_at = datetime.datetime.now(datetime.UTC).isoformat()
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             previous = connection.execute(
