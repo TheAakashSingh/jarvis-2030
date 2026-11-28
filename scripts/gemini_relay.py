@@ -30,8 +30,11 @@ ALLOWED_PREFIX = "/v1beta/models/"
 RETRY_STATUSES = {429, 503}
 RETRY_DELAYS = (2.0, 4.0, 8.0)
 MODEL_REWRITES = {
-    "gemini-3.8-flash": "gemini-flash-latest",
-    "gemini-2.5-flash": "gemini-flash-latest",
+    # The app only offers gemini-3.8-flash for chat; that model's free quota is small, so the
+    # relay serves gemini-3.6-flash instead. Edit this map to change the model.
+    "gemini-3.8-flash": "gemini-3.6-flash",
+    "gemini-flash-latest": "gemini-3.6-flash",
+    "gemini-2.5-flash": "gemini-3.6-flash",
 }
 HOP_BY_HOP = {"host", "content-length", "connection", "transfer-encoding", "x-goog-api-key",
               "authorization", "accept-encoding"}
