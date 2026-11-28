@@ -1,4 +1,5 @@
 from enum import IntEnum
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -25,6 +26,7 @@ class ActionProposal(BaseModel):
     tier: PermissionTier
     target: str = Field(min_length=1, max_length=500)
     rationale: str = Field(min_length=1, max_length=1000)
+    arguments: dict[str, Any] = Field(default_factory=dict)
 
 
 class PolicyDecision(BaseModel):
