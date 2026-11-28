@@ -205,7 +205,7 @@ def build_core_registry(
         unknown = set(arguments) - {"content", "kind", "source", "confidence", "retention"}
         if unknown:
             raise ValueError(f"Unsupported memory.write arguments: {sorted(unknown)}")
-        record = MemoryCreate(**arguments)
+        record = MemoryCreate(**arguments, provenance={"origin": "tool:memory.write"})
         return memory_store.add(record)
 
     registry.register(

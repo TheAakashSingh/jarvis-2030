@@ -75,7 +75,7 @@ Python 3.12 is recommended; CI covers 3.11 and 3.12, a live PostgreSQL migration
 - `POST /v1/policy/evaluate` — evaluate a permission proposal.
 - `POST /v1/models/ollama/generate` — local Ollama generation.
 - `POST /v1/voice/transcribe` — bounded 16 kHz mono PCM WAV transcription.
-- `POST /v1/memory` and `GET /v1/memory` — local memory.
+- `POST /v1/memory`, `GET /v1/memory`, `DELETE /v1/memory/{id}`, `GET /v1/memory/{id}/verify-deleted`, `GET /v1/memory/semantic` (gated) — memory with provenance, retention and verified deletion; `GET /v1/memory/{id}/reveal` and `POST /v1/memory/purge` are admin only; `jarvis-memory` CLI handles backup/restore.
 
 Task intake supports idempotency keys. Tasks follow a validated state machine with durable event history. The runtime (`JARVIS_LOCAL_WORKER_ENABLED=true` for the embedded worker, or `jarvis-worker`) plans with a rule-based or validated Ollama planner, enforces deadline/runtime/step budgets, stops at approval gates for exact actions, retries read-only steps with backoff, recovers after restarts, and only marks a task succeeded after its acceptance checks pass. The queue is SQLite-backed and single-node; per-worker credentials, mTLS, a PostgreSQL queue and sandboxed browser/coding workers remain future work. See [ADR 0005](docs/adr/0005-task-runtime-and-conversation-boundaries.md) and [Traceability](docs/TRACEABILITY.md) for what is and is not done.
 

@@ -53,6 +53,15 @@ class Settings(BaseSettings):
     emergency_stop_path: str = "./data/EMERGENCY_STOP"
     audit_db_path: str = "./data/audit.db"
     conversation_db_path: str = "./data/conversations.db"
+    # Memory lifecycle. TTLs are seconds; 0 keeps the class until it is deleted.
+    memory_session_ttl_seconds: int = 24 * 3600
+    memory_standard_ttl_seconds: int = 365 * 24 * 3600
+    memory_long_term_ttl_seconds: int = 0
+    memory_purge_interval_seconds: int = 300  # 0 disables the background purge
+    # urlsafe-base64 32-byte key; without it sensitive memories are refused.
+    memory_encryption_key: str | None = None
+    # Semantic retrieval is off until the evaluation harness passes at startup.
+    semantic_retrieval: bool = False
     chat_max_context_chars: int = 12000
     chat_max_response_chars: int = 20000
 
@@ -87,6 +96,18 @@ class Settings(BaseSettings):
                 )
         if self.api_principal == self.admin_principal:
             raise ValueError("JARVIS_API_PRINCIPAL and JARVIS_ADMIN_PRINCIPAL must differ")
+        if self.memory_encryption_key is not None:
+            from jarvis_core.memory import MemoryCipher
+
+            MemoryCipher.from_key(self.memory_encryption_key)  # raises ValueError if invalid
+        for name, ttl in (
+            ("JARVIS_MEMORY_SESSION_TTL_SECONDS", self.memory_session_ttl_seconds),
+            ("JARVIS_MEMORY_STANDARD_TTL_SECONDS", self.memory_standard_ttl_seconds),
+            ("JARVIS_MEMORY_LONG_TERM_TTL_SECONDS", self.memory_long_term_ttl_seconds),
+            ("JARVIS_MEMORY_PURGE_INTERVAL_SECONDS", self.memory_purge_interval_seconds),
+        ):
+            if ttl < 0:
+                raise ValueError(f"{name} must not be negative")
         if self.planner not in {"rule-based", "ollama"}:
             raise ValueError("JARVIS_PLANNER must be 'rule-based' or 'ollama'")
         if not PRINCIPAL_PATTERN.fullmatch(self.worker_id):

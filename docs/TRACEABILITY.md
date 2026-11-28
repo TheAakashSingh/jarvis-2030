@@ -18,7 +18,7 @@ Run `scripts/verify.sh` before changing any status.
 | Req (blueprint) | Requirement | Status | Code | Tests / evidence |
 |---|---|---|---|---|
 | 10 P0 | Reproducible setup, lint, types, coverage, dependency scan | Done | `scripts/verify.sh`, `pyproject.toml`, `.github/workflows/ci.yml` | CI runs `scripts/verify.sh`; coverage floor in `[tool.coverage.report]` |
-| 10 P0 | ADRs | Done | `docs/adr/0001`-`0005` | n/a |
+| 10 P0 | ADRs | Done | `docs/adr/0001`-`0006` | n/a |
 | 10 P0 | Threat model + trust-boundary diagram | Done | `docs/THREAT_MODEL.md` | n/a |
 | 10 P0 | API versioning and compatibility rules | Done | ADR 0003, `tests/contracts/v1_operations.json` | `tests/test_api_contract.py` |
 | 10 P0 | Single-source version | Done | `jarvis_core/__init__.py` | OpenAPI version equals package metadata |
@@ -43,7 +43,6 @@ Run `scripts/verify.sh` before changing any status.
 | 7.11 | Immutable/remote audit anchoring | Missing | n/a | Phase 9 (signed checkpoints) |
 | 7.1 | Loopback default; non-loopback requires token | Done | `config.py` | `test_non_loopback_binding_requires_api_token` |
 | 7.4 | TLS in transit | External | n/a | Terminate TLS at a reverse proxy; documented in RUNBOOK |
-| 7.4 | Encryption at rest | Missing | n/a | Phase 3 |
 | 7.5 | Secrets via environment | Done | `config.py`, compose `:?` guards | n/a |
 | 7.12 | Dependency scanning | Done | `pip-audit` in `verify.sh` | CI |
 | 7.12 | Container image scanning | Missing | n/a | Phase 9 |
@@ -64,7 +63,13 @@ in the blueprint have passing tests.
 | 5.1 | Streaming chat (SSE) with labelled context and inspect/clear | Done | `conversation.py`, `main.py` | `tests/test_conversation.py` |
 | 5.14 | Provider health + streaming | Done (Ollama) | `providers.py` | `test_conversation.py` (local fake Ollama over HTTP) |
 | 5.14 | Real model end-to-end | External | n/a | Host Ollama has no model installed; run `ollama pull qwen2.5:3b` |
-| 5.7 | Memory lifecycle, retention, deletion, backup | Partial | `memory.py`, `storage.py` | `test_memory.py`; provenance/retention enforcement pending |
+| 5.7 | Provenance on every memory; server-stamped origin/actor | Done | `memory.py`, `main.create_memory` | `test_provenance_is_stored_validated_and_stamped_by_the_server` |
+| 5.7 | Retention enforced (read filter + purge job) | Done | `memory.py`, `main.lifespan` | `test_retention_classes_expire_*`, `test_startup_runs_the_gate_and_purges` |
+| 5.7 | Deletion across primary store, FTS index, cache; tombstones | Done (SQLite) / Partial (SQL) | `memory.py`, `storage.py` | `test_delete_removes_primary_index_cache_*`, `test_sqlalchemy_store_has_the_same_lifecycle` |
+| 5.7 | Backup, restore, deletion-verification commands and restore drill | Done (SQLite) | `memory.py`, `memory_cli.py` | `test_backup_restore_drill_*`, `test_cli_*`; PostgreSQL uses `pg_dump` (External) |
+| 7.4 | Encryption at rest for sensitive records | Done (field-level, SQLite) | `MemoryCipher` | `test_sensitive_records_are_encrypted_*`; no key rotation, no PostgreSQL support |
+| 5.7 | Semantic retrieval behind a flag with evaluation gate | Partial | `semantic.py` | `test_hashing_embedder_*`, `test_semantic_endpoint_is_gated`; hashing embedder only, pgvector not integrated |
+| 7.8 | Schema migrations match models | Done | `migrations/versions/0002_*` | `tests/test_migrations.py` |
 | 5.8 | Voice (capture, wake word, streaming STT, TTS) | Partial | `voice.py` (WAV transcription only) | `test_voice.py` |
 | 5.9 | Dashboard (10 screens, sessions, CSRF) | Partial | `apps/web` | Minimal dashboard only |
 | 5.10 | Desktop application | Missing | n/a | Phase 7 |

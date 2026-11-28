@@ -32,7 +32,13 @@ from jarvis_core.conversation import (
 )
 from jarvis_core.langgraph_adapter import build_supervisor_graph
 from jarvis_core.limits import RequestBodyLimitMiddleware
-from jarvis_core.memory import MemoryCreate, build_memory_store
+from jarvis_core.memory import (
+    EncryptionUnavailable,
+    MemoryCipher,
+    MemoryCreate,
+    RetentionPolicy,
+    build_memory_store,
+)
 from jarvis_core.orchestration import (
     USER_PLANNER,
     IdempotencyConflict,
@@ -55,6 +61,7 @@ from jarvis_core.schemas import (
     WorkerTaskRequest,
 )
 from jarvis_core.security import ActionProposal, PermissionTier, evaluate_action
+from jarvis_core.semantic import run_evaluation, semantic_search
 from jarvis_core.system_tools import system_health
 from jarvis_core.taskstate import InvalidTransition, is_terminal
 from jarvis_core.voice import InvalidAudio, VoiceDependencyMissing, VoiceTranscriber
@@ -70,10 +77,40 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         raise RuntimeError("JARVIS_API_TOKEN is required; refusing to start unauthenticated")
     if settings.local_worker_enabled:
         local_worker.start()
+    await run_in_threadpool(memory_store.purge_expired)
+    state.semantic_enabled = False
+    if settings.semantic_retrieval:
+        report = await run_in_threadpool(run_evaluation)
+        state.semantic_enabled = bool(report["passed"])
+        audit_log.append(
+            "memory.semantic_gate", "jarvis-core", "semantic-retrieval", report
+        )
+    purge_task = None
+    if settings.memory_purge_interval_seconds > 0:
+        purge_task = asyncio.create_task(_purge_loop())
     try:
         yield
     finally:
+        if purge_task is not None:
+            purge_task.cancel()
         local_worker.stop()
+
+
+class _RuntimeState:
+    semantic_enabled = False
+
+
+state = _RuntimeState()
+
+
+async def _purge_loop() -> None:
+    while True:
+        await asyncio.sleep(settings.memory_purge_interval_seconds)
+        removed = await run_in_threadpool(memory_store.purge_expired)
+        if removed:
+            audit_log.append(
+                "memory.expired_purged", "jarvis-core", "memory-store", {"removed": removed}
+            )
 
 
 app = FastAPI(
@@ -104,7 +141,22 @@ app.include_router(approval_router)
 
 audit_log = AuditLog(settings.audit_db_path)
 orchestrator = TaskOrchestrator(settings.task_db_path, audit_log)
-memory_store = build_memory_store(settings.memory_db_path, settings.database_url)
+def _ttl(seconds: int) -> int | None:
+    return seconds or None
+
+
+memory_store = build_memory_store(
+    settings.memory_db_path,
+    settings.database_url,
+    retention=RetentionPolicy(
+        session_seconds=_ttl(settings.memory_session_ttl_seconds),
+        standard_seconds=_ttl(settings.memory_standard_ttl_seconds),
+        long_term_seconds=_ttl(settings.memory_long_term_ttl_seconds),
+    ),
+    cipher=MemoryCipher.from_key(settings.memory_encryption_key)
+    if settings.memory_encryption_key
+    else None,
+)
 voice_transcriber = VoiceTranscriber(model_size=settings.voice_model_size)
 approval_store = ApprovalStore(settings.approval_db_path)
 tool_registry = build_core_registry(
@@ -687,12 +739,20 @@ async def ollama_generate(request: ModelRequest) -> dict[str, str | bool]:
 
 @app.post("/v1/memory", status_code=201, tags=["memory"])
 async def create_memory(record: MemoryCreate, principal: Principal) -> dict[str, object]:
-    saved = memory_store.add(record)
+    # Origin and actor are set by the server; clients cannot forge them.
+    stamped = record.model_copy(
+        update={"provenance": {**record.provenance, "origin": "api", "actor": principal}}
+    )
+    try:
+        saved = memory_store.add(stamped)
+    except EncryptionUnavailable as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     audit_log.append(
         "memory.created",
         principal,
         str(saved["id"]),
-        {"kind": record.kind, "source": record.source, "retention": record.retention},
+        {"kind": record.kind, "source": record.source, "retention": record.retention,
+         "sensitive": record.sensitive},
     )
     return saved
 
@@ -709,6 +769,47 @@ async def export_memory(
         "memory-store", {"count": len(items), "limit": limit, "offset": offset},
     )
     return {"items": items, "count": len(items), "limit": limit, "offset": offset}
+
+
+@app.post("/v1/memory/purge", tags=["memory"])
+async def purge_memory(principal: AdminPrincipal) -> dict[str, object]:
+    removed = await run_in_threadpool(memory_store.purge_expired)
+    audit_log.append("memory.expired_purged", principal, "memory-store", {"removed": removed})
+    return {"purged": removed}
+
+
+@app.get("/v1/memory/semantic", tags=["memory"])
+async def semantic_memory(
+    q: Annotated[str, Query(min_length=1, max_length=200)],
+    limit: Annotated[int, Query(ge=1, le=20)] = 5,
+) -> dict[str, object]:
+    if not state.semantic_enabled:
+        raise HTTPException(
+            status_code=409,
+            detail="Semantic retrieval is disabled (flag off or evaluation gate not passed)",
+        )
+    items = await run_in_threadpool(semantic_search, memory_store, q, None, limit)
+    return {"items": items, "count": len(items)}
+
+
+@app.get("/v1/memory/{memory_id}/reveal", tags=["memory"])
+async def reveal_memory(memory_id: int, principal: AdminPrincipal) -> dict[str, object]:
+    """Decrypt one record. Admin only and always audited."""
+    try:
+        record = memory_store.reveal(memory_id)
+    except EncryptionUnavailable as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if record is None:
+        raise HTTPException(status_code=404, detail="Memory record not found")
+    audit_log.append(
+        "memory.revealed", principal, str(memory_id), {"sensitive": record["sensitive"]}
+    )
+    return record
+
+
+@app.get("/v1/memory/{memory_id}/verify-deleted", tags=["memory"])
+async def verify_memory_deleted(memory_id: int) -> dict[str, object]:
+    return memory_store.verify_deleted(memory_id)
 
 
 @app.delete("/v1/memory/{memory_id}", tags=["memory"])

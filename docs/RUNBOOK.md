@@ -49,3 +49,25 @@ forward only the `/v1` and `/health` paths, and keep the proxy's own access poli
 bearer tokens. The per-client failed-login throttle keys on the TCP peer address, so behind a proxy
 it sees the proxy; configure rate limiting at the proxy as well. Do not expose the API publicly
 until the security acceptance items in `docs/TRACEABILITY.md` are complete.
+
+## Memory backup, restore and deletion drill
+
+Backups are consistent SQLite copies with a SHA-256 manifest (`<file>.manifest.json`).
+
+```bash
+jarvis-memory backup /secure/backups/memory-$(date +%F).bak   # refuses to overwrite
+jarvis-memory purge                                           # delete expired records now
+jarvis-memory verify-deletion 42                              # exit 1 if any copy remains
+# Stop the API first, then:
+jarvis-memory restore /secure/backups/memory-2030-01-01.bak
+```
+
+`restore` verifies the checksum and integrity, replays deletions made since the backup, and
+swaps the file atomically. It does **not** keep the previous database. Treat old backups as
+containing deleted data: expire them on the same schedule as the records.
+
+Quarterly drill: back up, delete a record, restore, then confirm `verify-deletion` is clean and
+the record is still gone (automated as `test_backup_restore_drill_*`). Losing
+`JARVIS_MEMORY_ENCRYPTION_KEY` makes sensitive records unrecoverable; store it in a secret
+manager separate from the backups. PostgreSQL deployments use `pg_dump` and are not covered by
+`jarvis-memory`.

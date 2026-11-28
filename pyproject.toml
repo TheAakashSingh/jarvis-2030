@@ -15,6 +15,7 @@ dependencies = [
   "pydantic-settings>=2.4,<3.0",
   "httpx>=0.27,<1.0",
   "psutil>=6.0,<8.0",
+  "cryptography>=43,<60",
 ]
 
 [project.optional-dependencies]
@@ -34,6 +35,7 @@ dev = [
 [project.scripts]
 jarvis-mcp = "jarvis_core.mcp_server:main"
 jarvis-worker = "jarvis_core.worker:main"
+jarvis-memory = "jarvis_core.memory_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["services/core-api/src"]

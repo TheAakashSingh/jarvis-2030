@@ -29,6 +29,8 @@ EXPECTED_ADMIN_ROUTES = {
     ("POST", "/v1/tasks/{task_id}/steps/{step_id}/approve"),
     ("POST", "/v1/tasks/{task_id}/steps/{step_id}/reject"),
     ("POST", "/v1/tasks/{task_id}/requeue"),
+    ("GET", "/v1/memory/{memory_id}/reveal"),
+    ("POST", "/v1/memory/purge"),
 }
 
 
