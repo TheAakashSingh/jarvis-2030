@@ -26,7 +26,7 @@ Updated: 2026-11-28
 
 ## Not yet implemented
 
-- Persistent task/event lifecycle and durable queue.
+- Worker-backed task transitions, runtime budget enforcement and durable distributed queue.
 - Production authentication, per-user authorization and encrypted memory.
 - TTS and complete voice conversation loop.
 - Desktop shell, screen capture and computer-use permissions.

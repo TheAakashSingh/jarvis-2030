@@ -15,8 +15,9 @@ The product decisions are locked in [Final Architecture](FINAL_ARCHITECTURE.md):
 - [x] Local Ollama HTTP adapter (host runtime verification pending)
 - [x] Internal one-time approvals bound to canonical action digest and expiry
 - [ ] Authenticated approval issuance and consumption at a trusted boundary
-- [ ] Task transition service, idempotency keys, deadlines and budgets
-- [ ] Append-only event/audit store
+- [x] Idempotent task intake and persisted deadline/runtime/step budget metadata
+- [x] Local hash-chained audit event store for task and tool lifecycle events
+- [ ] Enforced task transition service, runtime budget enforcement and durable worker queue
 - [ ] Retry, cancellation propagation and emergency stop
 
 ## M2 — Memory and data governance
