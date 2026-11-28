@@ -1,0 +1,27 @@
+[submodule "upstream/desktop/erictechpro-jarvis"]
+	path = upstream/desktop/erictechpro-jarvis
+	url = https://github.com/EricTechPro/jarvis
+
+[submodule "upstream/agents/openhands-sdk"]
+	path = upstream/agents/openhands-sdk
+	url = https://github.com/OpenHands/software-agent-sdk
+
+[submodule "upstream/browser/browser-use"]
+	path = upstream/browser/browser-use
+	url = https://github.com/browser-use/browser-use
+
+[submodule "upstream/orchestration/langgraph"]
+	path = upstream/orchestration/langgraph
+	url = https://github.com/langchain-ai/langgraph
+
+[submodule "upstream/protocols/mcp-python-sdk"]
+	path = upstream/protocols/mcp-python-sdk
+	url = https://github.com/modelcontextprotocol/python-sdk
+
+[submodule "upstream/voice/openwakeword"]
+	path = upstream/voice/openwakeword
+	url = https://github.com/dscripka/openWakeWord
+
+[submodule "upstream/voice/faster-whisper"]
+	path = upstream/voice/faster-whisper
+	url = https://github.com/SYSTRAN/faster-whisper
