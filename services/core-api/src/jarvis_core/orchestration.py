@@ -323,7 +323,10 @@ class TaskOrchestrator:
             ):
                 budget_exceeded = True
                 connection.execute(
-                    "UPDATE tasks SET status=?, updated_at=?, finished_at=?, lease_expires_at=NULL,\n                    note=? WHERE id=?",
+                    """
+                    UPDATE tasks SET status=?, updated_at=?, finished_at=?,
+                        lease_expires_at=NULL, note=? WHERE id=?
+                    """
                     (TaskStatus.FAILED.value, now.isoformat(), now.isoformat(),
                      "Task lease, deadline or runtime budget expired before completion.",
                      str(task_id)),
@@ -356,7 +359,8 @@ class TaskOrchestrator:
             connection.execute("BEGIN IMMEDIATE")
             cursor = connection.execute(
                 """
-                UPDATE tasks SET status=?, updated_at=?, finished_at=?, lease_expires_at=NULL, note=?
+                UPDATE tasks SET status=?, updated_at=?, finished_at=?,
+                    lease_expires_at=NULL, note=?
                 WHERE id=? AND status IN (?, ?, ?)
                 """,
                 (TaskStatus.CANCELLED.value, now.isoformat(), now.isoformat(), note,
