@@ -2,12 +2,19 @@
 from jarvis_core.capabilities import ToolRegistry
 from jarvis_core.config import Settings
 from jarvis_core.orchestration import TaskOrchestrator
-from jarvis_core.planning import OllamaPlanner, Planner, RuleBasedPlanner
+from jarvis_core.planning import GeminiPlanner, OllamaPlanner, Planner, RuleBasedPlanner
 from jarvis_core.runner import LocalWorker, RunnerSettings, TaskRunner
 
 
 def build_planner(settings: Settings, registry: ToolRegistry) -> Planner:
     rule_based = RuleBasedPlanner(registry)
+    if settings.planner == "gemini":
+        return GeminiPlanner(
+            registry,
+            api_key=settings.gemini_api_key or "",
+            model=settings.gemini_model,
+            fallback=rule_based,
+        )
     if settings.planner == "ollama":
         return OllamaPlanner(
             registry,

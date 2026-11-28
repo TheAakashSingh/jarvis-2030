@@ -67,7 +67,7 @@ class Settings(BaseSettings):
     worker_poll_seconds: float = 1.0
     worker_lease_seconds: int = 30
     worker_retry_base_seconds: float = 1.0
-    planner: str = "rule-based"  # "rule-based" or "ollama"
+    planner: str = "rule-based"  # "rule-based", "ollama" or "gemini"
 
     # Sandboxed workers (Docker). Off by default; browser tools also need allowed domains and
     # git push needs allowed remote names, so each capability is opt-in and fails closed.
@@ -206,8 +206,10 @@ class Settings(BaseSettings):
             raise ValueError("JARVIS_DESKTOP_* limits must be positive")
         if self.sandbox_cpus <= 0:
             raise ValueError("JARVIS_SANDBOX_CPUS must be positive")
-        if self.planner not in {"rule-based", "ollama"}:
-            raise ValueError("JARVIS_PLANNER must be 'rule-based' or 'ollama'")
+        if self.planner not in {"rule-based", "ollama", "gemini"}:
+            raise ValueError("JARVIS_PLANNER must be 'rule-based', 'ollama' or 'gemini'")
+        if self.planner == "gemini" and not self.gemini_api_key:
+            raise ValueError("JARVIS_GEMINI_API_KEY is required when JARVIS_PLANNER=gemini")
         if not PRINCIPAL_PATTERN.fullmatch(self.worker_id):
             raise ValueError("JARVIS_WORKER_ID must be 1-64 characters of [A-Za-z0-9._:@-]")
         if not 5 <= self.worker_lease_seconds <= 300:

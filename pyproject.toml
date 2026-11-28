@@ -4,6 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jarvis-2030"
+authors = [{ name = "Aakash" }]
+license = { text = "AGPL-3.0-only" }
 version = "0.10.0"
 description = "Hybrid, local-first personal AI orchestration platform"
 readme = "README.md"

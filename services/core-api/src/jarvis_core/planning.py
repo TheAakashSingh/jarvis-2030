@@ -455,4 +455,52 @@ class OllamaPlanner:
         return fallback_plan
 
 
+class GeminiPlanner(OllamaPlanner):
+    """Same validation and fallback as OllamaPlanner, with Google Gemini as the model.
+
+    The API key goes in the `x-goog-api-key` header only. Prompts (including the goal) are sent
+    to Google; keep the planner on Ollama if that is not acceptable.
+    """
+
+    name = "gemini"
+    BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+
+    def __init__(
+        self,
+        catalog: ToolCatalog,
+        api_key: str,
+        model: str = "gemini-2.5-flash",
+        timeout_seconds: float = 60.0,
+        fallback: Planner | None = None,
+        transport: httpx.BaseTransport | None = None,
+        max_steps: int = 10,
+    ) -> None:
+        if not api_key:
+            raise ValueError("A Gemini API key is required for the Gemini planner")
+        super().__init__(
+            catalog, base_url=self.BASE_URL, model=model, timeout_seconds=timeout_seconds,
+            fallback=fallback, transport=transport, max_steps=max_steps,
+        )
+        self._api_key = api_key
+
+    def _ask(self, prompt: str) -> str:
+        payload = {
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0, "responseMimeType": "application/json"},
+        }
+        url = f"{self.base_url}/models/{self.model}:generateContent"
+        with httpx.Client(
+            timeout=self.timeout_seconds, transport=self.transport,
+            headers={"x-goog-api-key": self._api_key},
+        ) as client:
+            response = client.post(url, json=payload)
+            response.raise_for_status()
+            data = response.json()
+        parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+        text = "".join(str(part.get("text", "")) for part in parts)
+        if len(text.encode("utf-8")) > MAX_MODEL_PLAN_BYTES:
+            raise PlannerError("Model plan exceeds the size limit")
+        return text
+
+
 PlannerFactory = Callable[[], Planner]
