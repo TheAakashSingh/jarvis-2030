@@ -49,7 +49,7 @@ class AuditLog:
         actor: str,
         subject: str,
         details: dict[str, typing.Any] | None = None,
-    ) -> dict[str, Any]:
+    ) -> dict[str, typing.Any]:
         if not event_type.strip() or not actor.strip() or not subject.strip():
             raise ValueError("event_type, actor and subject are required")
         details_json = json.dumps(
@@ -90,7 +90,7 @@ class AuditLog:
             connection.commit()
         return {**payload, "event_hash": event_hash}
 
-    def verify(self) -> dict[str, Any]:
+    def verify(self) -> dict[str, typing.Any]:
         with self._connect() as connection:
             rows = connection.execute(
                 "SELECT * FROM audit_events ORDER BY sequence ASC"
