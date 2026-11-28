@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     ollama_model: str = "qwen2.5:3b"
     memory_db_path: str = "./data/jarvis.db"
     task_db_path: str = "./data/tasks.db"
+    approval_db_path: str = "./data/approvals.db"
 
 
 settings = Settings()

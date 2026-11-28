@@ -1,8 +1,12 @@
 # JARVIS 2030
 
-A hybrid, local-first, cloud-assisted and distributed personal AI platform. JARVIS owns orchestration, identity, permissions, memory lifecycle, tool registry and verification. External projects are isolated capability providers—not independent supervisors.
+A hybrid, local-first, cloud-assisted and distributed personal AI platform. JARVIS owns orchestration, identity, permissions, approvals, memory lifecycle, tool registry and verification. External projects are isolated capability providers—not independent supervisors.
 
-> **Status:** Durable control-plane foundation. LangGraph executes policy-gated workflows, MCP exposes the same registry, and SQLite persists task intake and cancellation. OpenHands, Browser Use and voice source are vendored but runtime workers remain disabled. This is not a finished autonomous agent or AGI system.
+> **Status:** Durable control-plane foundation. LangGraph executes policy-gated workflows, MCP exposes the same registry, SQLite persists task intake and cancellation, and an internal one-time approval store binds approvals to exact action parameters. OpenHands, Browser Use and voice source are vendored but runtime workers remain disabled. This is not a finished autonomous agent or AGI system.
+
+## Locked product architecture
+
+Complete eight-phase scope; hybrid local + cloud + remote-worker infrastructure; desktop and web interfaces; safe allowlisted actions may run automatically while sensitive actions require scoped human approval. See [Final Architecture](docs/FINAL_ARCHITECTURE.md).
 
 ## Clone and install
 
@@ -25,6 +29,7 @@ Python 3.12 is recommended; CI covers 3.11 and 3.12.
 - **JARVIS Core API:** control plane, policy evaluator, capability registry, durable task lifecycle and memory.
 - **LangGraph:** stateful workflow engine; every tool call returns through JARVIS policy.
 - **MCP:** standard protocol adapter exposing only JARVIS-registered capabilities.
+- **Approval store:** internal, one-time, expiry-bound approval records tied to a canonical action digest. It is not exposed as an unauthenticated approval endpoint.
 - **OpenHands:** vendored coding-worker source; isolated Agent Server adapter is not enabled.
 - **Browser Use:** vendored browser-worker source; dedicated profile and domain/approval policy are not enabled.
 - **Voice:** openWakeWord and faster-whisper source; audio runtime and TTS are not enabled.
@@ -51,6 +56,6 @@ Run the MCP stdio adapter separately with `jarvis-mcp`. Optional local model: `o
 
 Only `system.health` and bounded `memory.search` are registered initially. There is no arbitrary shell, filesystem write, browser action, coding execution or deployment capability. The API binds to localhost by default. Do not expose it publicly without authentication, authorization, TLS, rate limiting, secret management, audit hardening and a threat-model review.
 
-SQLite task persistence is a local single-node MVP, not a distributed queue. Task cancellation currently applies before worker dispatch because worker dispatch is intentionally disabled. The task API does not imply autonomous execution.
+SQLite task and approval persistence are local single-node foundations, not a distributed queue or production identity system. Approval records must only be issued by an authenticated trusted application boundary; no public approval endpoint is exposed yet. Task cancellation applies before worker dispatch because worker dispatch is intentionally disabled.
 
 See [Integration Status](docs/INTEGRATION_STATUS.md), [Security](docs/SECURITY.md), [Threat Model](docs/THREAT_MODEL.md), [Upstream Adoption Plan](docs/UPSTREAM_ADOPTION_PLAN.md) and [Roadmap](docs/ROADMAP.md).

@@ -13,9 +13,10 @@ The product decisions are locked in [Final Architecture](FINAL_ARCHITECTURE.md):
 ## M1 — Durable orchestration and governance
 - [x] LangGraph adapter and MCP protocol adapter
 - [x] Local Ollama HTTP adapter (host runtime verification pending)
+- [x] Internal one-time approvals bound to canonical action digest and expiry
+- [ ] Authenticated approval issuance and consumption at a trusted boundary
 - [ ] Task transition service, idempotency keys, deadlines and budgets
-- [ ] Append-only event/audit store and approval records
-- [ ] Approval bound to action digest, actor, target, scope and expiry
+- [ ] Append-only event/audit store
 - [ ] Retry, cancellation propagation and emergency stop
 
 ## M2 — Memory and data governance
