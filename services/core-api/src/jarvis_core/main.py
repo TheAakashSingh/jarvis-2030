@@ -8,8 +8,8 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from jarvis_core.approval_api import router as approval_router
 from jarvis_core.agents import agent_catalog
+from jarvis_core.approval_api import router as approval_router
 from jarvis_core.audit import AuditLog
 from jarvis_core.capabilities import build_core_registry
 from jarvis_core.config import settings
