@@ -91,6 +91,9 @@ def main() -> int:
                 check(False, "Gemini has credit", "add credit in https://ai.studio/projects")
             elif status in (400, 401, 403):
                 check(False, "Gemini key accepted", "create a new key in AI Studio and update .env")
+            elif status in (429, 503):
+                check(False, f"Gemini is busy right now (status {status}, temporary)",
+                      "wait a minute and run this check again")
             elif status == 404:
                 check(
                     False,
