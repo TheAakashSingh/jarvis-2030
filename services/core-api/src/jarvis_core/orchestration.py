@@ -109,8 +109,12 @@ class TaskOrchestrator:
         except sqlite3.IntegrityError:
             if task.idempotency_key:
                 existing = self.get_by_idempotency_key(task.idempotency_key)
-                if existing is not None and self._same_request(existing, task):
-                    return existing
+                if existing is not None:
+                    if self._same_request(existing, task):
+                        return existing
+                    raise IdempotencyConflict(
+                        "Idempotency key already belongs to a different task payload"
+                    ) from None
             raise
         if self.audit_log is not None:
             self.audit_log.append(

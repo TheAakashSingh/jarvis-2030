@@ -58,6 +58,6 @@ Run the MCP stdio adapter separately with `jarvis-mcp`. Optional local model: `o
 
 Only `system.health` and bounded `memory.search` are registered initially. There is no arbitrary shell, filesystem write, browser action, coding execution or deployment capability. The API binds to localhost by default. Do not expose it publicly without authentication, authorization, TLS, rate limiting, secret management and audit hardening.
 
-SQLite task, approval and audit persistence are local single-node foundations, not a distributed queue or production identity system. Approval records must only be issued by an authenticated trusted application boundary; no public approval endpoint is exposed yet. Task cancellation applies before worker dispatch because worker dispatch is intentionally disabled.
+Task intake now supports idempotency keys, persisted deadlines and per-task step/runtime budgets. These budget values are metadata until a worker runtime enforces them; no worker dispatch is enabled. SQLite task, approval and audit persistence are local single-node foundations, not a distributed queue or production identity system. Approval records must only be issued by an authenticated trusted application boundary; no public approval endpoint is exposed yet. Task cancellation applies before worker dispatch because worker dispatch is intentionally disabled.
 
 See [Integration Status](docs/INTEGRATION_STATUS.md), [Security](docs/SECURITY.md), [Threat Model](docs/THREAT_MODEL.md), [Upstream Adoption Plan](docs/UPSTREAM_ADOPTION_PLAN.md) and [Roadmap](docs/ROADMAP.md).
