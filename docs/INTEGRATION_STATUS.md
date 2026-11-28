@@ -13,20 +13,20 @@ Updated: 2026-11-28
 | Memory search | Integrated | Bounded SQLite text search registered as a read-only tool |
 | LangGraph | Integrated (bounded) | Supervisor graph invokes the JARVIS registry; it cannot bypass policy |
 | MCP Python SDK | Integrated (bounded) | Optional stdio server exposes the same two registered read-only tools |
-| Ollama | Basic adapter | Non-streaming generation endpoint; actual local inference still needs machine verification |
+| Ollama / Gemini | Adapters with streaming chat (`providers.py`); select with `JARVIS_MODEL_PROVIDER` | Gemini unit-tested with a mock transport; real Google call needs your key. Ollama needs a pulled model |
 | PostgreSQL memory backend | Implemented | Optional SQLAlchemy adapter, psycopg 3 URL handling and Alembic baseline; CI live integration |
 | Memory export/delete | Implemented | Paginated export and delete endpoints; metadata-only audit events |
 | Local web dashboard | Implemented (local-only) | Dashboard accepts API token after 401 and stores it in tab-scoped session storage |
 | WAV transcription adapter | Implemented (optional runtime) | Bounded mono 16 kHz PCM WAV endpoint; actual faster-whisper inference needs host verification |
 
-## Source vendored, runtime not enabled
+## Vendored upstreams (runtime status per row)
 
 | Component | Status | Remaining work |
 |---|---|---|
 | OpenHands SDK | Source vendored; isolation layer implemented and runtime-tested (`code.run`, `code.apply_diff`, `git.commit`, `git.push`); the OpenHands agent loop itself is not wired | An LLM-backed agent inside the code worker image (External: needs a model and credentials) |
 | Browser Use | Source vendored; Playwright browser worker implemented and runtime-tested in containers (`browser.read/submit_form/upload`); Browser Use agent loop not wired | LLM-driven navigation (External) |
-| openWakeWord | Runtime disabled | Audio capture lifecycle, model selection/download, wake-word tuning and privacy controls |
-| faster-whisper | Runtime disabled | Model lifecycle, CPU benchmarking, transcription API and push-to-talk path |
+| openWakeWord | Integrated (`wakeword.py`, pre-trained `hey_jarvis`) | Custom wake phrase training; real microphone check (External) |
+| faster-whisper | Integrated (`voice.py`, streaming STT, push-to-talk) | Real microphone check (External) |
 | EricTechPro/Jarvis | Isolated AGPL-3.0 reference | Separate licence review; do not merge into proprietary core without compliance review |
 
 ## Implemented governance controls
