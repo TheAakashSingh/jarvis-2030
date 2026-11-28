@@ -7,7 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     """Runtime configuration. Secrets should be injected by the environment."""
 
-    model_config = SettingsConfigDict(env_prefix="JARVIS_", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="JARVIS_", extra="ignore", env_ignore_empty=True)
 
     env: str = "development"
     host: str = "127.0.0.1"
