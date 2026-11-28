@@ -326,7 +326,7 @@ class TaskOrchestrator:
                     """
                     UPDATE tasks SET status=?, updated_at=?, finished_at=?,
                         lease_expires_at=NULL, note=? WHERE id=?
-                    """
+                    """,
                     (TaskStatus.FAILED.value, now.isoformat(), now.isoformat(),
                      "Task lease, deadline or runtime budget expired before completion.",
                      str(task_id)),
