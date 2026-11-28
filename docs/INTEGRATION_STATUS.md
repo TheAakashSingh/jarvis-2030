@@ -13,6 +13,7 @@ Updated: 2026-11-28
 | LangGraph | Integrated (bounded) | Supervisor graph invokes the JARVIS registry; it cannot bypass policy |
 | MCP Python SDK | Integrated (bounded) | Optional stdio server exposes the same two registered read-only tools |
 | Ollama | Basic adapter | Non-streaming generation endpoint; actual local inference still needs machine verification |
+| PostgreSQL memory backend | Implemented (not live-verified) | Optional SQLAlchemy adapter, psycopg 3 URL handling and Alembic baseline; requires configured PostgreSQL service and migration run |
 
 ## Source vendored, runtime not enabled
 

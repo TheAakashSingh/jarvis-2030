@@ -22,7 +22,8 @@ The product decisions are locked in [Final Architecture](FINAL_ARCHITECTURE.md):
 
 ## M2 — Memory and data governance
 - [x] SQLite memory with source, confidence and retention metadata
-- [ ] PostgreSQL schema and migrations
+- [x] SQLAlchemy persistence adapter, PostgreSQL psycopg driver selection and Alembic baseline migration
+- [ ] Live PostgreSQL migration and backup/restore verification
 - [ ] Provenance-aware semantic retrieval and evaluation
 - [ ] User export, deletion, retention enforcement and backup/restore tests
 
