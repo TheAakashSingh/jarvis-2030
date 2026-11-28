@@ -183,15 +183,12 @@ async def submit_task(request: TaskRequest) -> TaskRecord:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@app.post("/v1/worker/claim", response_model=TaskRecord, tags=["workers"])
+@app.post("/v1/worker/claim", response_model=TaskRecord | None, tags=["workers"])
 async def worker_claim(
     request: WorkerClaimRequest,
     principal: Annotated[str, Depends(_principal)],
-) -> TaskRecord:
-    task = orchestrator.claim_next(request.worker_id, request.lease_seconds)
-    if task is None:
-        raise HTTPException(status_code=204, detail="No queued task available")
-    return task
+) -> TaskRecord | None:
+    return orchestrator.claim_next(request.worker_id, request.lease_seconds)
 
 
 @app.post("/v1/worker/{task_id}/heartbeat", response_model=TaskRecord, tags=["workers"])
