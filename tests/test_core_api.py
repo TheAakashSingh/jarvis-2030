@@ -50,7 +50,7 @@ def test_tool_catalog_and_read_only_invocation() -> None:
     tools = client.get("/v1/tools")
     assert tools.status_code == 200
     assert {item["name"] for item in tools.json()["tools"]} == {
-        "system.health", "memory.search", "memory.write"
+        "system.health", "memory.search", "memory.write", "filesystem.list", "filesystem.read"
     }
     result = client.post("/v1/tools/system.health/invoke", json={"arguments": {}})
     assert result.status_code == 200

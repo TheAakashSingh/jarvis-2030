@@ -31,7 +31,6 @@ from jarvis_core.auth import (
     require_caller,
     session_store,
 )
-from jarvis_core.capabilities import build_core_registry
 from jarvis_core.config import settings
 from jarvis_core.conversation import (
     ChatRequest,
@@ -58,6 +57,7 @@ from jarvis_core.orchestration import (
 )
 from jarvis_core.planning import describe_plan, validate_plan
 from jarvis_core.providers import ModelProvider, ModelRequest, OllamaProvider
+from jarvis_core.registry_factory import build_registry
 from jarvis_core.runtime import build_planner, build_worker
 from jarvis_core.schemas import (
     EmergencyStopRequest,
@@ -185,12 +185,7 @@ memory_store = build_memory_store(
 )
 voice_transcriber = VoiceTranscriber(model_size=settings.voice_model_size)
 approval_store = ApprovalStore(settings.approval_db_path)
-tool_registry = build_core_registry(
-    memory_store,
-    audit_log,
-    approval_store,
-    emergency_stop_path=settings.emergency_stop_path,
-)
+tool_registry = build_registry(settings, memory_store, audit_log, approval_store)
 conversation_store = ConversationStore(settings.conversation_db_path)
 chat_provider: ModelProvider = OllamaProvider(
     base_url=settings.ollama_base_url, model=settings.ollama_model

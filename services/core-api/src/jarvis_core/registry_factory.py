@@ -1,0 +1,42 @@
+"""One place that assembles the tool registry from settings for the API, worker and MCP server."""
+import os
+from pathlib import Path
+from typing import Any
+
+from jarvis_core.approvals import ApprovalStore
+from jarvis_core.audit import AuditLog
+from jarvis_core.capabilities import ToolRegistry, build_core_registry
+from jarvis_core.config import Settings
+from jarvis_core.workspace import Workspace
+
+
+def build_workspace(settings: Settings) -> Workspace:
+    # JARVIS's own databases and stop marker must never be readable through the workspace.
+    root = Path(os.path.realpath(settings.workspace))
+    private: set[Path] = set()
+    for configured in (
+        settings.memory_db_path, settings.task_db_path, settings.approval_db_path,
+        settings.audit_db_path, settings.conversation_db_path, settings.emergency_stop_path,
+    ):
+        path = Path(os.path.realpath(configured))
+        private.update(
+            path.with_name(path.name + suffix) for suffix in ("", "-wal", "-shm", "-journal")
+        )
+        if root in path.parent.parents:  # a data directory nested inside the workspace
+            private.add(path.parent)
+    return Workspace(settings.workspace, denied_paths=sorted(private))
+
+
+def build_registry(
+    settings: Settings,
+    memory_store: Any,
+    audit_log: AuditLog | None,
+    approval_store: ApprovalStore | None,
+) -> ToolRegistry:
+    return build_core_registry(
+        memory_store,
+        audit_log,
+        approval_store,
+        emergency_stop_path=settings.emergency_stop_path,
+        workspace=build_workspace(settings),
+    )

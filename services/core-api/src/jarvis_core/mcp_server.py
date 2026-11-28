@@ -9,18 +9,18 @@ from mcp.server import MCPServer
 
 from jarvis_core.approvals import ApprovalStore
 from jarvis_core.audit import AuditLog
-from jarvis_core.capabilities import build_core_registry
 from jarvis_core.config import settings
 from jarvis_core.memory import build_memory_store
+from jarvis_core.registry_factory import build_registry
 
 MCP_ACTOR = "mcp-stdio"
 
 mcp = MCPServer("JARVIS 2030")
-_registry = build_core_registry(
+_registry = build_registry(
+    settings,
     build_memory_store(settings.memory_db_path, settings.database_url),
     AuditLog(settings.audit_db_path),
     ApprovalStore(settings.approval_db_path),
-    emergency_stop_path=settings.emergency_stop_path,
 )
 
 

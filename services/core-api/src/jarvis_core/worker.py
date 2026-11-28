@@ -9,21 +9,21 @@ import threading
 
 from jarvis_core.approvals import ApprovalStore
 from jarvis_core.audit import AuditLog
-from jarvis_core.capabilities import build_core_registry
 from jarvis_core.config import settings
 from jarvis_core.memory import build_memory_store
 from jarvis_core.orchestration import TaskOrchestrator
+from jarvis_core.registry_factory import build_registry
 from jarvis_core.runtime import build_worker
 
 
 def main() -> None:
     logging.basicConfig(level=settings.log_level)
     audit_log = AuditLog(settings.audit_db_path)
-    registry = build_core_registry(
+    registry = build_registry(
+        settings,
         build_memory_store(settings.memory_db_path, settings.database_url),
         audit_log,
         ApprovalStore(settings.approval_db_path),
-        emergency_stop_path=settings.emergency_stop_path,
     )
     worker = build_worker(settings, TaskOrchestrator(settings.task_db_path, audit_log), registry)
     stop = threading.Event()

@@ -203,6 +203,19 @@ _REMEMBER = re.compile(
     r"[:\s]+(?P<content>.+)$",
     re.IGNORECASE,
 )
+_LIST_FILES = re.compile(
+    r"^(?:please\s+)?(?:list|show)\s+(?:me\s+)?(?:the\s+)?(?:files|directory|folder)"
+    r"(?:\s+(?:in|of|under))?(?:\s+(?P<path>[^\s]+))?$",
+    re.IGNORECASE,
+)
+_READ_FILE = re.compile(
+    r"^(?:please\s+)?(?:read|open|show|cat)\s+(?:the\s+)?file\s+(?P<path>[^\s]+)$",
+    re.IGNORECASE,
+)
+
+
+def _clean_path(raw: str | None) -> str:
+    return (raw or ".").strip("\"'`,") or "."
 
 
 class RuleBasedPlanner:
@@ -237,7 +250,8 @@ class RuleBasedPlanner:
         if unmatched:
             reason = (
                 "No registered capability matches: " + "; ".join(unmatched)[:400]
-                + ". Supported: system health, memory search, saving a memory note."
+                + ". Supported: system health, memory search, saving a memory note, "
+                "listing and reading workspace files."
             )
         if reason and steps:
             # A partially understood goal must not silently run only part of it.
@@ -278,6 +292,30 @@ class RuleBasedPlanner:
                 expected_output="The stored record with its id",
                 acceptance=[AcceptanceCheck(kind="has_key", key="id")],
                 max_attempts=1,
+            )
+        listing = _LIST_FILES.match(clause)
+        if listing and self._has("filesystem.list"):
+            path = _clean_path(listing.group("path"))
+            return PlanStep(
+                id=step_id,
+                description=f"List workspace files in {path}",
+                tool_name="filesystem.list",
+                arguments={"path": path},
+                rationale="Read-only, path-confined directory listing",
+                expected_output="Directory entries inside the workspace",
+                acceptance=[AcceptanceCheck(kind="has_key", key="entries")],
+            )
+        reading = _READ_FILE.match(clause)
+        if reading and self._has("filesystem.read"):
+            path = _clean_path(reading.group("path"))
+            return PlanStep(
+                id=step_id,
+                description=f"Read workspace file {path}",
+                tool_name="filesystem.read",
+                arguments={"path": path},
+                rationale="Read-only, path-confined, size-bounded file read",
+                expected_output="The text content of the file",
+                acceptance=[AcceptanceCheck(kind="has_key", key="content")],
             )
         if _HEALTH.search(clause) and self._has("system.health"):
             return PlanStep(

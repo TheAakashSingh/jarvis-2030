@@ -1,7 +1,7 @@
 import hashlib
 import json
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -12,6 +12,7 @@ from jarvis_core.audit import SYSTEM_ACTOR, AuditLog
 from jarvis_core.memory import MemoryCreate, SQLiteMemoryStore
 from jarvis_core.security import OBSERVE_ALLOWLIST, ActionProposal, PermissionTier, evaluate_action
 from jarvis_core.system_tools import system_health
+from jarvis_core.workspace import Workspace
 
 ToolHandler = Callable[[dict[str, Any]], Any]
 
@@ -181,7 +182,11 @@ def build_core_registry(
     audit_log: AuditLog | None = None,
     approval_store: ApprovalStore | None = None,
     emergency_stop_path: str = "./data/EMERGENCY_STOP",
+    *,
+    workspace: Workspace | None = None,
+    extensions: Sequence[Callable[[ToolRegistry], None]] = (),
 ) -> ToolRegistry:
+    """Register the core tools; `extensions` add optional ones (for example sandboxed workers)."""
     registry = ToolRegistry(audit_log, approval_store, emergency_stop_path)
 
     def health_handler(arguments: dict[str, Any]) -> dict[str, Any]:
@@ -256,4 +261,78 @@ def build_core_registry(
             },
         )
     )
+    if workspace is not None:
+        _register_workspace_tools(registry, workspace)
+    for extension in extensions:
+        extension(registry)
     return registry
+
+
+def _register_workspace_tools(registry: ToolRegistry, workspace: Workspace) -> None:
+    def list_handler(arguments: dict[str, Any]) -> dict[str, Any]:
+        unknown = set(arguments) - {"path", "recursive", "limit"}
+        if unknown:
+            raise ValueError(f"Unsupported filesystem.list arguments: {sorted(unknown)}")
+        recursive = arguments.get("recursive", False)
+        limit = arguments.get("limit")
+        if not isinstance(recursive, bool):
+            raise ValueError("recursive must be a boolean")
+        if limit is not None and (
+            not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1000
+        ):
+            raise ValueError("limit must be an integer between 1 and 1000")
+        return workspace.list(arguments.get("path", "."), recursive, limit)
+
+    def read_handler(arguments: dict[str, Any]) -> dict[str, Any]:
+        unknown = set(arguments) - {"path", "offset", "max_bytes"}
+        if unknown:
+            raise ValueError(f"Unsupported filesystem.read arguments: {sorted(unknown)}")
+        if "path" not in arguments:
+            raise ValueError("path is required")
+        return workspace.read(
+            arguments["path"], arguments.get("offset", 0), arguments.get("max_bytes")
+        )
+
+    registry.register(
+        ToolSpec(
+            name="filesystem.list",
+            description=(
+                "List files in the workspace. Paths are confined to the workspace; secrets and "
+                "JARVIS data are hidden. Read-only."
+            ),
+            tier=PermissionTier.OBSERVE,
+            read_only=True,
+            handler=list_handler,
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "maxLength": 1000},
+                    "recursive": {"type": "boolean"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 1000},
+                },
+                "additionalProperties": False,
+            },
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="filesystem.read",
+            description=(
+                "Read a text file from the workspace (bounded, confined, secrets denied). "
+                "Read-only."
+            ),
+            tier=PermissionTier.OBSERVE,
+            read_only=True,
+            handler=read_handler,
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "maxLength": 1000},
+                    "offset": {"type": "integer", "minimum": 0},
+                    "max_bytes": {"type": "integer", "minimum": 1},
+                },
+                "required": ["path"],
+                "additionalProperties": False,
+            },
+        )
+    )
