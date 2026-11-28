@@ -22,12 +22,14 @@ def test_approval_api_requires_configured_token(monkeypatch):
     assert response.status_code == 503
 
 
-def test_approval_issue_and_consume_are_authenticated_and_one_time(tmp_path, monkeypatch):
+
+def test_approval_issue_requires_auth_and_persists_exact_action(tmp_path, monkeypatch):
     from jarvis_core.approvals import ApprovalStore
 
     monkeypatch.setenv("JARVIS_ADMIN_TOKEN", "test-secret-token")
     monkeypatch.setenv("JARVIS_ADMIN_PRINCIPAL", "test-operator")
-    monkeypatch.setattr(approval_api, "_store", ApprovalStore(str(tmp_path / "approvals.db")))
+    store = ApprovalStore(str(tmp_path / "approvals.db"))
+    monkeypatch.setattr(approval_api, "_store", store)
     headers = {"Authorization": "Bearer test-secret-token"}
 
     denied = client.post("/v1/approvals", json={"action": action_payload()})
@@ -41,30 +43,15 @@ def test_approval_issue_and_consume_are_authenticated_and_one_time(tmp_path, mon
     assert issued.status_code == 201
     record = issued.json()
     assert record["approved_by"] == "test-operator"
+    assert store.get(record["id"]) is not None
 
-    mismatch = client.post(
-        f"/v1/approvals/{record['id']}/consume",
-        headers=headers,
-        json={"action": action_payload("workspace/other")},
-    )
-    assert mismatch.status_code == 409
-
-    consumed = client.post(
+    # Consumption is deliberately not exposed as an API endpoint. The capability
+    # registry atomically consumes the approval immediately before tool execution.
+    assert client.post(
         f"/v1/approvals/{record['id']}/consume",
         headers=headers,
         json={"action": action_payload()},
-    )
-    assert consumed.status_code == 200
-    assert consumed.json()["consumed"] is True
-    assert consumed.json()["approved_by"] == "test-operator"
-
-    replay = client.post(
-        f"/v1/approvals/{record['id']}/consume",
-        headers=headers,
-        json={"action": action_payload()},
-    )
-    assert replay.status_code == 409
-
+    ).status_code == 404
 
 def test_approval_action_schema_is_strict():
     action = ActionProposal(**action_payload())
