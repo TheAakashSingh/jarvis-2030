@@ -180,3 +180,88 @@ class GeminiProvider:
                     "model_installed": False, "error": type(exc).__name__}
         return {"provider": "gemini", "reachable": True, "model": self.model,
                 "model_installed": True}
+
+
+class DeepSeekProvider:
+    """DeepSeek adapter (OpenAI-compatible chat completions).
+
+    The key travels only in the `Authorization` header. Prompts and context leave this machine
+    for DeepSeek, the same as with Gemini.
+    """
+
+    BASE_URL = "https://api.deepseek.com/v1"
+
+    def __init__(self, api_key: str, model: str = "deepseek-flash",
+                 timeout_seconds: float = 90.0, base_url: str | None = None,
+                 transport: httpx.AsyncBaseTransport | None = None) -> None:
+        if not api_key:
+            raise ValueError("A DeepSeek API key is required")
+        self._api_key = api_key
+        self.model = model
+        self.timeout_seconds = timeout_seconds
+        self.base_url = (base_url or self.BASE_URL).rstrip("/")
+        self._transport = transport
+
+    def _client(self, timeout: float | None = None) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            timeout=timeout or self.timeout_seconds, transport=self._transport,
+            headers={"Authorization": f"Bearer {self._api_key}"})
+
+    def _payload(self, request: ModelRequest, stream: bool) -> dict[str, Any]:
+        messages: list[dict[str, str]] = []
+        if request.system:
+            messages.append({"role": "system", "content": request.system})
+        messages.append({"role": "user", "content": request.prompt})
+        return {
+            "model": request.model or self.model,
+            "messages": messages,
+            "temperature": request.temperature,
+            "stream": stream,
+        }
+
+    async def generate(self, request: ModelRequest) -> ModelResponse:
+        async with self._client() as client:
+            response = await client.post(f"{self.base_url}/chat/completions",
+                                         json=self._payload(request, stream=False))
+            response.raise_for_status()
+            data = response.json()
+        choices = data.get("choices") or [{}]
+        text = str((choices[0].get("message") or {}).get("content") or "")
+        return ModelResponse(provider="deepseek", model=request.model or self.model, text=text)
+
+    async def stream(self, request: ModelRequest) -> AsyncIterator[str]:
+        async with self._client() as client:
+            async with client.stream(
+                "POST", f"{self.base_url}/chat/completions",
+                json=self._payload(request, stream=True),
+            ) as response:
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    body = line[5:].strip()
+                    if body == "[DONE]":
+                        return
+                    try:
+                        data = json.loads(body)
+                    except ValueError:
+                        continue
+                    choices = data.get("choices") or [{}]
+                    chunk = str((choices[0].get("delta") or {}).get("content") or "")
+                    if chunk:
+                        yield chunk
+
+    async def health(self) -> dict[str, object]:
+        try:
+            async with self._client(5.0) as client:
+                response = await client.get(f"{self.base_url}/models")
+            if response.status_code in (400, 401, 403):
+                return {"provider": "deepseek", "reachable": True, "model": self.model,
+                        "model_installed": False, "error": "api key rejected"}
+            response.raise_for_status()
+            ids = [str(m.get("id", "")) for m in response.json().get("data", [])]
+        except (httpx.HTTPError, ValueError) as exc:
+            return {"provider": "deepseek", "reachable": False, "model": self.model,
+                    "model_installed": False, "error": type(exc).__name__}
+        return {"provider": "deepseek", "reachable": True, "model": self.model,
+                "model_installed": self.model in ids}

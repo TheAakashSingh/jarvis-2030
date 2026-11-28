@@ -19,12 +19,15 @@ class Settings(BaseSettings):
     port: int = 8000
     log_level: str = "INFO"
     workspace: str = "/workspace"
-    # Chat model backend: "ollama" (local, default) or "gemini" (prompts go to Google).
+    # Chat model backend: "ollama" (local, default), "gemini" or "deepseek".
+    # Gemini and DeepSeek send prompts to that provider; Ollama keeps them local.
     model_provider: str = "ollama"
     # Loopback DevTools endpoint of a Chrome started with --remote-debugging-port (optional).
     chrome_devtools_url: str | None = None
     gemini_api_key: str | None = None
     gemini_model: str = "gemini-2.5-flash"
+    deepseek_api_key: str | None = None
+    deepseek_model: str = "deepseek-flash"
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen2.5:3b"
     voice_model_size: str = "base"
@@ -195,10 +198,13 @@ class Settings(BaseSettings):
             )
         if not 1 <= self.remote_port <= 65535 or self.remote_stale_seconds < 5:
             raise ValueError("JARVIS_REMOTE_PORT or JARVIS_REMOTE_STALE_SECONDS is out of range")
-        if self.model_provider not in {"ollama", "gemini"}:
-            raise ValueError("JARVIS_MODEL_PROVIDER must be 'ollama' or 'gemini'")
+        if self.model_provider not in {"ollama", "gemini", "deepseek"}:
+            raise ValueError("JARVIS_MODEL_PROVIDER must be 'ollama', 'gemini' or 'deepseek'")
         if self.model_provider == "gemini" and not self.gemini_api_key:
             raise ValueError("JARVIS_GEMINI_API_KEY is required when JARVIS_MODEL_PROVIDER=gemini")
+        if self.model_provider == "deepseek" and not self.deepseek_api_key:
+            raise ValueError(
+                "JARVIS_DEEPSEEK_API_KEY is required when JARVIS_MODEL_PROVIDER=deepseek")
         if self.desktop_max_grant_seconds < 1 or self.desktop_max_actions_per_minute < 1:
             raise ValueError("JARVIS_DESKTOP_* limits must be positive")
         if self.sandbox_cpus <= 0:

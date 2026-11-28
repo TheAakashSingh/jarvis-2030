@@ -62,6 +62,7 @@ from jarvis_core.orchestration import (
 )
 from jarvis_core.planning import describe_plan, validate_plan
 from jarvis_core.providers import (
+    DeepSeekProvider,
     GeminiProvider,
     ModelProvider,
     ModelRequest,
@@ -217,6 +218,8 @@ conversation_store = ConversationStore(settings.conversation_db_path)
 chat_provider: ModelProvider = (
     GeminiProvider(settings.gemini_api_key or "", settings.gemini_model)
     if settings.model_provider == "gemini"
+    else DeepSeekProvider(settings.deepseek_api_key or "", settings.deepseek_model)
+    if settings.model_provider == "deepseek"
     else OllamaProvider(base_url=settings.ollama_base_url, model=settings.ollama_model)
 )
 playback = PlaybackCoordinator()
@@ -679,8 +682,8 @@ async def effective_settings() -> dict[str, object]:
         "environment": settings.env,
         "planner": settings.planner,
         "embedded_worker": settings.local_worker_enabled,
-        "model": settings.gemini_model
-        if settings.model_provider == "gemini" else settings.ollama_model,
+        "model": {"gemini": settings.gemini_model, "deepseek": settings.deepseek_model}.get(
+            settings.model_provider, settings.ollama_model),
         "model_provider": settings.model_provider,
         "rate_limit": {
             "requests": settings.rate_limit_requests,
