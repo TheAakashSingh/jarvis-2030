@@ -8,12 +8,13 @@ from jarvis_core.memory import MemoryCreate, SQLiteMemoryStore
 from jarvis_core.orchestration import TaskOrchestrator
 from jarvis_core.providers import ModelRequest, OllamaProvider
 from jarvis_core.schemas import TaskRecord, TaskRequest
-from jarvis_core.security import ActionProposal, evaluate_action
+from jarvis_core.security import ActionProposal, PermissionTier, evaluate_action
+from jarvis_core.system_tools import system_health
 
 app = FastAPI(
     title="JARVIS 2030 Core API",
-    version="0.3.0",
-    description="Local-first control plane. Autonomous tool execution is not enabled.",
+    version="0.4.0",
+    description="Local-first control plane with a single allowlisted read-only system tool.",
 )
 orchestrator = TaskOrchestrator()
 memory_store = SQLiteMemoryStore(settings.memory_db_path)
@@ -26,7 +27,7 @@ async def health() -> dict[str, str]:
 
 @app.get("/v1/system", tags=["system"])
 async def system_info() -> dict[str, str]:
-    return {"name": "JARVIS 2030", "stage": "foundation", "execution": "disabled"}
+    return {"name": "JARVIS 2030", "stage": "foundation", "execution": "read_only_tools_only"}
 
 
 @app.post("/v1/tasks", response_model=TaskRecord, status_code=202, tags=["tasks"])
@@ -37,6 +38,31 @@ async def submit_task(request: TaskRequest) -> TaskRecord:
 @app.post("/v1/policy/evaluate", tags=["security"])
 async def policy_evaluate(action: ActionProposal) -> dict[str, object]:
     return evaluate_action(action).model_dump()
+
+
+@app.get("/v1/tools", tags=["tools"])
+async def list_tools() -> dict[str, object]:
+    return {
+        "tools": [{
+            "name": "system.health",
+            "permission_tier": "T0",
+            "description": "Read CPU, memory, disk and platform summary",
+            "read_only": True,
+        }]
+    }
+
+
+@app.get("/v1/tools/system.health", tags=["tools"])
+async def read_system_health() -> dict[str, object]:
+    decision = evaluate_action(ActionProposal(
+        tool_name="system.health",
+        tier=PermissionTier.OBSERVE,
+        target="current-runtime",
+        rationale="Read-only system health snapshot",
+    ))
+    if not decision.allowed:
+        raise HTTPException(status_code=403, detail=decision.reason)
+    return system_health()
 
 
 @app.post("/v1/models/ollama/generate", tags=["models"])
