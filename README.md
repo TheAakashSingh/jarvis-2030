@@ -2,7 +2,7 @@
 
 A hybrid, local-first, cloud-assisted and distributed personal AI platform. JARVIS owns orchestration, identity, permissions, approvals, memory lifecycle, tool registry, audit and verification. External projects are isolated capability providers—not independent supervisors.
 
-> **Status:** Audited control-plane foundation. LangGraph executes policy-gated workflows, MCP exposes the same registry, SQLite persists task intake and cancellation, internal one-time approvals bind to exact action parameters, and task/tool lifecycle events are recorded in a hash-chained audit log. An optional SQLAlchemy/PostgreSQL memory backend and Alembic schema migration are available. OpenHands, Browser Use and voice source are vendored but runtime workers remain disabled. This is not a finished autonomous agent or AGI system.
+> **Status:** Audited control-plane foundation with authenticated one-time approvals, registry-enforced approval consumption for sensitive capability tiers, and a persisted local emergency stop. Only read-only capabilities are registered in production today; sensitive execution is covered by registry tests, not enabled tools. General API routes remain unauthenticated and loopback-only. Worker dispatch, desktop control, distributed execution and production hardening remain incomplete. This is not a finished autonomous agent or AGI system.
 
 ## Locked product architecture
 
