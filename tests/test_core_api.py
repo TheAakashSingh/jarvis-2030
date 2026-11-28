@@ -27,7 +27,7 @@ def test_task_is_persisted_for_planning_without_execution() -> None:
     assert body["goal"] == "Inspect system health"
     assert body["constraints"] == ["read-only"]
     assert body["status"] == "planning"
-    assert "worker dispatch remains disabled" in body["note"]
+    assert "a worker must claim this task" in body["note"]
     task_id = body["id"]
     assert client.get(f"/v1/tasks/{task_id}").json()["id"] == task_id
     assert client.get("/v1/tasks").json()["count"] >= 1
