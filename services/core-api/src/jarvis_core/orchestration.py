@@ -247,6 +247,7 @@ class TaskOrchestrator:
             expired = (
                 (deadline is not None and deadline <= now)
                 or (now - started).total_seconds() >= row["max_runtime_seconds"]
+                or datetime.fromisoformat(row["lease_expires_at"]) <= now
                 or row["steps_completed"] + 1 > row["max_steps"]
             )
             if expired:
@@ -276,22 +277,45 @@ class TaskOrchestrator:
         now = datetime.now(UTC)
         status = TaskStatus.SUCCEEDED if succeeded else TaskStatus.FAILED
         note = "Worker reported successful completion." if succeeded else f"Worker failed with code: {error_code or 'unspecified'}."
+        budget_exceeded = False
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            cursor = connection.execute(
-                """
-                UPDATE tasks SET status=?, updated_at=?, finished_at=?, lease_expires_at=NULL,
-                    note=? WHERE id=? AND status=? AND worker_id=? AND lease_expires_at > ?
-                """,
-                (status.value, now.isoformat(), now.isoformat(), note, str(task_id),
-                 TaskStatus.RUNNING.value, worker_id, now.isoformat()),
-            )
+            row = connection.execute("SELECT * FROM tasks WHERE id=?", (str(task_id),)).fetchone()
+            if row is None:
+                connection.rollback()
+                raise KeyError("Task not found")
+            if row["status"] != TaskStatus.RUNNING.value or row["worker_id"] != worker_id:
+                connection.rollback()
+                raise PermissionError("Worker does not own an active task lease")
+            deadline = datetime.fromisoformat(row["deadline_at"]) if row["deadline_at"] else None
+            started = datetime.fromisoformat(row["started_at"])
+            if (
+                datetime.fromisoformat(row["lease_expires_at"]) <= now
+                or (deadline is not None and deadline <= now)
+                or (now - started).total_seconds() >= row["max_runtime_seconds"]
+            ):
+                budget_exceeded = True
+                connection.execute(
+                    "UPDATE tasks SET status=?, updated_at=?, finished_at=?, lease_expires_at=NULL, note=? WHERE id=?",
+                    (TaskStatus.FAILED.value, now.isoformat(), now.isoformat(),
+                     "Task lease, deadline or runtime budget expired before completion.", str(task_id)),
+                )
+            else:
+                connection.execute(
+                    """
+                    UPDATE tasks SET status=?, updated_at=?, finished_at=?, lease_expires_at=NULL,
+                        note=? WHERE id=? AND status=? AND worker_id=?
+                    """,
+                    (status.value, now.isoformat(), now.isoformat(), note, str(task_id),
+                     TaskStatus.RUNNING.value, worker_id),
+                )
             connection.commit()
         task = self.get(task_id)
         if task is None:
             raise KeyError("Task not found")
-        if cursor.rowcount != 1:
-            raise PermissionError("Worker lease is missing, expired or no longer owned")
+        if budget_exceeded:
+            self._audit("task.budget_exceeded", task_id, {"worker_id": worker_id})
+            raise TimeoutError(task.note)
         self._audit("task.succeeded" if succeeded else "task.failed", task_id, {
             "worker_id": worker_id, "error_code": error_code,
         })
