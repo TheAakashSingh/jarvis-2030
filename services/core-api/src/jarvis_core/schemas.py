@@ -50,6 +50,13 @@ class TaskRecord(BaseModel):
     finished_at: datetime | None = None
     steps_completed: int = 0
 
+    @field_validator("deadline_at")
+    @classmethod
+    def deadline_must_be_timezone_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            raise ValueError("deadline_at must include a timezone")
+        return value
+
 
 class WorkerClaimRequest(BaseModel):
     worker_id: str = Field(min_length=1, max_length=128)

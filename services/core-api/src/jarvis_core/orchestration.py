@@ -250,12 +250,16 @@ class TaskOrchestrator:
             if row["status"] != TaskStatus.RUNNING.value or row["worker_id"] != worker_id:
                 connection.rollback()
                 raise PermissionError("Worker does not own an active task lease")
+            if datetime.fromisoformat(row["lease_expires_at"]) <= now:
+                # An expired lease means this worker lost ownership; the task stays
+                # claimable so claim_next can recover it. It is not a budget failure.
+                connection.rollback()
+                raise PermissionError("Worker lease expired; the task may be reclaimed")
             started = datetime.fromisoformat(row["started_at"])
             deadline = datetime.fromisoformat(row["deadline_at"]) if row["deadline_at"] else None
             expired = (
                 (deadline is not None and deadline <= now)
                 or (now - started).total_seconds() >= row["max_runtime_seconds"]
-                or datetime.fromisoformat(row["lease_expires_at"]) <= now
                 or row["steps_completed"] + 1 > row["max_steps"]
             )
             if expired:
@@ -314,11 +318,13 @@ class TaskOrchestrator:
             if row["status"] != TaskStatus.RUNNING.value or row["worker_id"] != worker_id:
                 connection.rollback()
                 raise PermissionError("Worker does not own an active task lease")
+            if datetime.fromisoformat(row["lease_expires_at"]) <= now:
+                connection.rollback()
+                raise PermissionError("Worker lease expired; the task may be reclaimed")
             deadline = datetime.fromisoformat(row["deadline_at"]) if row["deadline_at"] else None
             started = datetime.fromisoformat(row["started_at"])
             if (
-                datetime.fromisoformat(row["lease_expires_at"]) <= now
-                or (deadline is not None and deadline <= now)
+                (deadline is not None and deadline <= now)
                 or (now - started).total_seconds() >= row["max_runtime_seconds"]
             ):
                 budget_exceeded = True
@@ -328,7 +334,7 @@ class TaskOrchestrator:
                         lease_expires_at=NULL, note=? WHERE id=?
                     """,
                     (TaskStatus.FAILED.value, now.isoformat(), now.isoformat(),
-                     "Task lease, deadline or runtime budget expired before completion.",
+                     "Task deadline or runtime budget expired before completion.",
                      str(task_id)),
                 )
             else:
