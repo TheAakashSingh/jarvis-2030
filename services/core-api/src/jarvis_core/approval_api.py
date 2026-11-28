@@ -1,6 +1,7 @@
 """Authenticated approval API for exact, one-time sensitive-action approvals."""
 import hmac
 import os
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -28,11 +29,14 @@ class ApprovalConsumeRequest(BaseModel):
 
 
 def _principal(
-    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)] = None,
 ) -> str:
     expected = os.getenv("JARVIS_ADMIN_TOKEN", "")
     if not expected:
-        raise HTTPException(status_code=503, detail="Approval API is disabled: configure JARVIS_ADMIN_TOKEN")
+        raise HTTPException(
+            status_code=503,
+            detail="Approval API is disabled: configure JARVIS_ADMIN_TOKEN",
+        )
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise HTTPException(status_code=401, detail="Bearer authentication required")
     if not hmac.compare_digest(credentials.credentials, expected):
@@ -69,5 +73,13 @@ def consume_approval(
         {"action_digest": _store.digest(request.action)},
     )
     if not consumed:
-        raise HTTPException(status_code=409, detail="Approval is invalid, expired, mismatched, or already consumed")
-    return {"consumed": True, "approval_id": str(approval_id), "approved_by": _store.get(approval_id).approved_by}
+        raise HTTPException(
+            status_code=409,
+            detail="Approval is invalid, expired, mismatched, or already consumed",
+        )
+    record = _store.get(approval_id)
+    return {
+        "consumed": True,
+        "approval_id": str(approval_id),
+        "approved_by": record.approved_by if record else principal,
+    }
