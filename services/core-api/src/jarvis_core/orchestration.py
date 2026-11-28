@@ -237,6 +237,8 @@ class TaskOrchestrator:
         return claimed
 
     def heartbeat(self, task_id: UUID, worker_id: str, lease_seconds: int = 30) -> TaskRecord:
+        if not 5 <= lease_seconds <= 300:
+            raise ValueError("lease_seconds must be between 5 and 300")
         now = datetime.now(UTC)
         lease_until = now + timedelta(seconds=lease_seconds)
         with self._connect() as connection:
