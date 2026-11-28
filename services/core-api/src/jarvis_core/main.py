@@ -9,7 +9,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from jarvis_core.agents import agent_catalog
-from jarvis_core.approval_api import _principal, router as approval_router
+from jarvis_core.approval_api import _principal
+from jarvis_core.approval_api import router as approval_router
 from jarvis_core.approvals import ApprovalStore
 from jarvis_core.audit import AuditLog
 from jarvis_core.capabilities import build_core_registry
