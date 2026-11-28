@@ -9,7 +9,7 @@ from uuid import UUID
 
 from jarvis_core.approvals import ApprovalStore
 from jarvis_core.audit import SYSTEM_ACTOR, AuditLog
-from jarvis_core.memory import SQLiteMemoryStore
+from jarvis_core.memory import MemoryCreate, SQLiteMemoryStore
 from jarvis_core.security import OBSERVE_ALLOWLIST, ActionProposal, PermissionTier, evaluate_action
 from jarvis_core.system_tools import system_health
 
@@ -80,6 +80,9 @@ class ToolRegistry:
         elif spec.read_only:
             raise ValueError("Non-observe tools cannot be registered as read-only")
         self._tools[spec.name] = spec
+
+    def spec(self, name: str) -> ToolSpec | None:
+        return self._tools.get(name)
 
     def describe(self) -> list[dict[str, Any]]:
         return [
@@ -198,6 +201,13 @@ def build_core_registry(
             raise ValueError("limit must be an integer between 1 and 100")
         return memory_store.search(query, limit)
 
+    def memory_write_handler(arguments: dict[str, Any]) -> dict[str, Any]:
+        unknown = set(arguments) - {"content", "kind", "source", "confidence", "retention"}
+        if unknown:
+            raise ValueError(f"Unsupported memory.write arguments: {sorted(unknown)}")
+        record = MemoryCreate(**arguments)
+        return memory_store.add(record)
+
     registry.register(
         ToolSpec(
             name="system.health",
@@ -221,6 +231,27 @@ def build_core_registry(
                     "query": {"type": "string", "maxLength": 200},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                 },
+                "additionalProperties": False,
+            },
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="memory.write",
+            description="Save a note to JARVIS local memory. Requires exact one-time approval.",
+            tier=PermissionTier.OPERATE,
+            read_only=False,
+            handler=memory_write_handler,
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "content": {"type": "string", "minLength": 1, "maxLength": 10000},
+                    "kind": {"type": "string"},
+                    "source": {"type": "string", "maxLength": 200},
+                    "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+                    "retention": {"type": "string"},
+                },
+                "required": ["content"],
                 "additionalProperties": False,
             },
         )

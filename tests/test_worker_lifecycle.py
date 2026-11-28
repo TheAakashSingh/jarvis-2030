@@ -64,7 +64,7 @@ def test_deadline_expired_task_is_not_claimed(tmp_path):
     ))
 
     assert queue.claim_next("worker-a") is None
-    assert queue.get(task.id).status == TaskStatus.FAILED
+    assert queue.get(task.id).status == TaskStatus.EXPIRED
 
 
 def test_expired_lease_can_be_reclaimed(tmp_path):

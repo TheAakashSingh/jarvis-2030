@@ -4,6 +4,8 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field, field_validator
 
+from jarvis_core.planning import Plan
+
 
 class TaskStatus(StrEnum):
     ACCEPTED = "accepted"
@@ -14,6 +16,9 @@ class TaskStatus(StrEnum):
     FAILED = "failed"
     CANCELLED = "cancelled"
     AWAITING_APPROVAL = "awaiting_approval"
+    READY = "ready"
+    EXPIRED = "expired"
+    REQUIRES_ATTENTION = "requires_attention"
 
 
 class TaskRequest(BaseModel):
@@ -23,6 +28,8 @@ class TaskRequest(BaseModel):
     deadline_at: datetime | None = None
     max_runtime_seconds: int = Field(default=300, ge=1, le=86400)
     max_steps: int = Field(default=20, ge=1, le=1000)
+    max_recoveries: int = Field(default=3, ge=0, le=10)
+    plan: Plan | None = None
 
     @field_validator("deadline_at")
     @classmethod
@@ -49,6 +56,11 @@ class TaskRecord(BaseModel):
     started_at: datetime | None = None
     finished_at: datetime | None = None
     steps_completed: int = 0
+    # Times a crashed/expired worker lease was reclaimed; bounded by max_recoveries.
+    recoveries: int = 0
+    max_recoveries: int = 3
+    # Step awaiting an operator decision while status is awaiting_approval.
+    pending_step: str | None = None
 
     @field_validator("deadline_at")
     @classmethod

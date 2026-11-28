@@ -16,7 +16,7 @@ def registry(tmp_path):
 
 def test_registry_lists_only_registered_tools(registry):
     names = {item["name"] for item in registry.describe()}
-    assert names == {"system.health", "memory.search"}
+    assert names == {"system.health", "memory.search", "memory.write"}
 
 
 def test_health_tool_runs_through_policy(registry):
