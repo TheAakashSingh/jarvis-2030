@@ -22,7 +22,7 @@ def test_live_postgres_memory_create_search_export_delete():
             kind="semantic",
             source="postgres-ci",
             confidence=1.0,
-            retention="short_term",
+            retention="standard",
         )
     )
     try:
