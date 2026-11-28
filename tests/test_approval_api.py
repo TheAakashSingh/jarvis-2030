@@ -1,6 +1,8 @@
+from auth_helpers import ADMIN_HEADERS, ADMIN_PRINCIPAL, API_HEADERS
 from fastapi.testclient import TestClient
 
 from jarvis_core import approval_api
+from jarvis_core.config import settings
 from jarvis_core.main import app
 from jarvis_core.security import ActionProposal, PermissionTier
 
@@ -17,21 +19,28 @@ def action_payload(target: str = "workspace/project-a") -> dict[str, object]:
     }
 
 
-def test_approval_api_requires_configured_token(monkeypatch):
-    monkeypatch.delenv("JARVIS_ADMIN_TOKEN", raising=False)
-    response = client.post("/v1/approvals", json={"action": action_payload()})
+def test_approval_api_disabled_without_admin_token(monkeypatch):
+    monkeypatch.setattr(settings, "admin_token", None)
+    response = client.post(
+        "/v1/approvals", headers=API_HEADERS, json={"action": action_payload()}
+    )
     assert response.status_code == 503
+
+
+def test_approval_api_rejects_general_api_token():
+    response = client.post(
+        "/v1/approvals", headers=API_HEADERS, json={"action": action_payload()}
+    )
+    assert response.status_code == 403
 
 
 
 def test_approval_issue_requires_auth_and_persists_exact_action(tmp_path, monkeypatch):
     from jarvis_core.approvals import ApprovalStore
 
-    monkeypatch.setenv("JARVIS_ADMIN_TOKEN", "test-secret-token")
-    monkeypatch.setenv("JARVIS_ADMIN_PRINCIPAL", "test-operator")
     store = ApprovalStore(str(tmp_path / "approvals.db"))
     monkeypatch.setattr(approval_api, "_store", store)
-    headers = {"Authorization": "Bearer test-secret-token"}
+    headers = ADMIN_HEADERS
 
     denied = client.post("/v1/approvals", json={"action": action_payload()})
     assert denied.status_code == 401
@@ -43,7 +52,7 @@ def test_approval_issue_requires_auth_and_persists_exact_action(tmp_path, monkey
     )
     assert issued.status_code == 201
     record = issued.json()
-    assert record["approved_by"] == "test-operator"
+    assert record["approved_by"] == ADMIN_PRINCIPAL
     assert store.get(record["id"]) is not None
 
     # Consumption is deliberately not exposed as an API endpoint. The capability

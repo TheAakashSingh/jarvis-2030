@@ -7,6 +7,9 @@ import typing
 
 
 GENESIS_HASH = "0" * 64
+# Actor recorded only for events the core itself originates (startup, expiry sweeps).
+# Request-driven events must carry the authenticated principal instead.
+SYSTEM_ACTOR = "jarvis-core"
 
 
 class AuditLog:
@@ -89,6 +92,36 @@ class AuditLog:
             )
             connection.commit()
         return {**payload, "event_hash": event_hash}
+
+    def events(
+        self, limit: int = 100, after_sequence: int = 0, event_type: str | None = None
+    ) -> list[dict[str, typing.Any]]:
+        """Return events in ascending order, optionally filtered; details are decoded."""
+        if not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        query = (
+            "SELECT sequence, event_type, actor, subject, details_json, created_at "
+            "FROM audit_events WHERE sequence > ?"
+        )
+        parameters: list[typing.Any] = [after_sequence]
+        if event_type is not None:
+            query += " AND event_type = ?"
+            parameters.append(event_type)
+        query += " ORDER BY sequence ASC LIMIT ?"
+        parameters.append(limit)
+        with self._connect() as connection:
+            rows = connection.execute(query, parameters).fetchall()
+        return [
+            {
+                "sequence": row["sequence"],
+                "event_type": row["event_type"],
+                "actor": row["actor"],
+                "subject": row["subject"],
+                "details": json.loads(row["details_json"]),
+                "created_at": row["created_at"],
+            }
+            for row in rows
+        ]
 
     def verify(self) -> dict[str, typing.Any]:
         with self._connect() as connection:

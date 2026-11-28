@@ -1,7 +1,12 @@
 import ipaddress
+import re
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+MIN_TOKEN_LENGTH = 32
+PRINCIPAL_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$")
+RESERVED_PRINCIPALS = frozenset({"anonymous", "jarvis-core", "system"})
 
 
 class Settings(BaseSettings):
@@ -17,7 +22,22 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen2.5:3b"
     voice_model_size: str = "base"
+
+    # Authentication is mandatory: the API refuses to start without api_token.
     api_token: str | None = None
+    api_principal: str = "local-api"
+    # Separate, stronger credential for approvals, emergency stop and worker routes.
+    admin_token: str | None = None
+    admin_principal: str = "local-admin"
+
+    # Abuse limits. All are per process; see docs/SECURITY.md for the trade-offs.
+    rate_limit_requests: int = 120
+    rate_limit_window_seconds: int = 60
+    auth_failure_limit: int = 10
+    auth_failure_window_seconds: int = 60
+    max_json_body_bytes: int = 1_000_000
+    max_audio_body_bytes: int = 5_000_000
+
     database_url: str | None = None
     memory_db_path: str = "./data/jarvis.db"
     task_db_path: str = "./data/tasks.db"
@@ -26,7 +46,7 @@ class Settings(BaseSettings):
     audit_db_path: str = "./data/audit.db"
 
     @model_validator(mode="after")
-    def require_auth_for_non_loopback_binding(self) -> "Settings":
+    def validate_security_settings(self) -> "Settings":
         host = self.host.strip("[]").lower()
         is_loopback = host == "localhost"
         try:
@@ -37,8 +57,35 @@ class Settings(BaseSettings):
             raise ValueError(
                 "JARVIS_API_TOKEN is required when JARVIS_HOST is not loopback"
             )
-        if self.api_token is not None and len(self.api_token) < 32:
-            raise ValueError("JARVIS_API_TOKEN must contain at least 32 characters")
+        for name, value in (
+            ("JARVIS_API_TOKEN", self.api_token),
+            ("JARVIS_ADMIN_TOKEN", self.admin_token),
+        ):
+            if value is not None and len(value) < MIN_TOKEN_LENGTH:
+                raise ValueError(f"{name} must contain at least {MIN_TOKEN_LENGTH} characters")
+        if self.admin_token is not None and self.admin_token == self.api_token:
+            raise ValueError("JARVIS_ADMIN_TOKEN must differ from JARVIS_API_TOKEN")
+        for name, principal in (
+            ("JARVIS_API_PRINCIPAL", self.api_principal),
+            ("JARVIS_ADMIN_PRINCIPAL", self.admin_principal),
+        ):
+            reserved = principal.lower() in RESERVED_PRINCIPALS
+            if reserved or not PRINCIPAL_PATTERN.fullmatch(principal):
+                raise ValueError(
+                    f"{name} must be 1-64 characters of [A-Za-z0-9._:@-] and not a reserved name"
+                )
+        if self.api_principal == self.admin_principal:
+            raise ValueError("JARVIS_API_PRINCIPAL and JARVIS_ADMIN_PRINCIPAL must differ")
+        for name, number in (
+            ("JARVIS_RATE_LIMIT_REQUESTS", self.rate_limit_requests),
+            ("JARVIS_RATE_LIMIT_WINDOW_SECONDS", self.rate_limit_window_seconds),
+            ("JARVIS_AUTH_FAILURE_LIMIT", self.auth_failure_limit),
+            ("JARVIS_AUTH_FAILURE_WINDOW_SECONDS", self.auth_failure_window_seconds),
+            ("JARVIS_MAX_JSON_BODY_BYTES", self.max_json_body_bytes),
+            ("JARVIS_MAX_AUDIO_BODY_BYTES", self.max_audio_body_bytes),
+        ):
+            if number < 1:
+                raise ValueError(f"{name} must be positive")
         return self
 
 

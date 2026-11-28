@@ -7,7 +7,12 @@ services:
     environment:
       JARVIS_MEMORY_DB_PATH: /data/jarvis.db
       JARVIS_TASK_DB_PATH: /data/tasks.db
+      JARVIS_APPROVAL_DB_PATH: /data/approvals.db
       JARVIS_AUDIT_DB_PATH: /data/audit.db
+      JARVIS_EMERGENCY_STOP_PATH: /data/EMERGENCY_STOP
+      # Authentication is mandatory: compose refuses to start without these.
+      JARVIS_API_TOKEN: ${JARVIS_API_TOKEN:?set JARVIS_API_TOKEN in .env (openssl rand -hex 32)}
+      JARVIS_ADMIN_TOKEN: ${JARVIS_ADMIN_TOKEN:?set JARVIS_ADMIN_TOKEN in .env (openssl rand -hex 32)}
       JARVIS_OLLAMA_BASE_URL: http://host.docker.internal:11434
     ports:
       - "127.0.0.1:8000:8000"

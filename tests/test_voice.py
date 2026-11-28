@@ -2,6 +2,7 @@ import io
 import wave
 
 import pytest
+from auth_helpers import API_HEADERS
 from fastapi.testclient import TestClient
 
 from jarvis_core import main
@@ -79,7 +80,7 @@ def test_voice_transcription_endpoint_accepts_wav(monkeypatch, tmp_path):
         audio.writeframes(b"\x00" * 32000)
 
     monkeypatch.setattr(main, "voice_transcriber", VoiceTranscriber(model=FakeModel()))
-    client = TestClient(main.app)
+    client = TestClient(main.app, headers=API_HEADERS)
     response = client.post(
         "/v1/voice/transcribe",
         content=audio_buffer.getvalue(),
@@ -91,7 +92,7 @@ def test_voice_transcription_endpoint_accepts_wav(monkeypatch, tmp_path):
 
 
 def test_voice_transcription_endpoint_rejects_wrong_content_type():
-    response = TestClient(main.app).post(
+    response = TestClient(main.app, headers=API_HEADERS).post(
         "/v1/voice/transcribe",
         content=b"not wav",
         headers={"content-type": "application/octet-stream"},

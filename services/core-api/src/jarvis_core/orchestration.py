@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
-from jarvis_core.audit import AuditLog
+from jarvis_core.audit import SYSTEM_ACTOR, AuditLog
 from jarvis_core.schemas import TaskRecord, TaskStatus
 
 
@@ -82,11 +82,13 @@ class TaskOrchestrator:
         connection.row_factory = sqlite3.Row
         return connection
 
-    def _audit(self, event: str, task_id: UUID, details: dict[str, object]) -> None:
+    def _audit(
+        self, event: str, task_id: UUID, details: dict[str, object], actor: str = SYSTEM_ACTOR
+    ) -> None:
         if self.audit_log is not None:
-            self.audit_log.append(event, "jarvis-core", str(task_id), details)
+            self.audit_log.append(event, actor, str(task_id), details)
 
-    def accept(self, task: TaskRecord) -> TaskRecord:
+    def accept(self, task: TaskRecord, actor: str = SYSTEM_ACTOR) -> TaskRecord:
         if task.idempotency_key:
             existing = self.get_by_idempotency_key(task.idempotency_key)
             if existing is not None:
@@ -138,7 +140,7 @@ class TaskOrchestrator:
             "idempotency_key_present": task.idempotency_key is not None,
             "max_runtime_seconds": task.max_runtime_seconds,
             "max_steps": task.max_steps,
-        })
+        }, actor)
         return task
 
     @staticmethod
@@ -172,7 +174,9 @@ class TaskOrchestrator:
             ).fetchall()
         return [self._to_record(row) for row in rows]
 
-    def claim_next(self, worker_id: str, lease_seconds: int = 30) -> TaskRecord | None:
+    def claim_next(
+        self, worker_id: str, lease_seconds: int = 30, actor: str = SYSTEM_ACTOR
+    ) -> TaskRecord | None:
         """Atomically claim one queued task or reclaim an expired worker lease."""
         if not worker_id or len(worker_id) > 128:
             raise ValueError("worker_id must contain 1 to 128 characters")
@@ -233,10 +237,13 @@ class TaskOrchestrator:
         if claimed is not None:
             self._audit("task.claimed", claimed.id, {
                 "worker_id": worker_id, "lease_seconds": lease_seconds,
-            })
+            }, actor)
         return claimed
 
-    def heartbeat(self, task_id: UUID, worker_id: str, lease_seconds: int = 30) -> TaskRecord:
+    def heartbeat(
+        self, task_id: UUID, worker_id: str, lease_seconds: int = 30,
+        actor: str = SYSTEM_ACTOR,
+    ) -> TaskRecord:
         if not 5 <= lease_seconds <= 300:
             raise ValueError("lease_seconds must be between 5 and 300")
         now = datetime.now(UTC)
@@ -291,16 +298,16 @@ class TaskOrchestrator:
         if task is None:
             raise KeyError("Task not found")
         if task.status == TaskStatus.FAILED:
-            self._audit("task.budget_exceeded", task_id, {"worker_id": worker_id})
+            self._audit("task.budget_exceeded", task_id, {"worker_id": worker_id}, actor)
             raise TimeoutError(task.note)
         self._audit("task.heartbeat", task_id, {
             "worker_id": worker_id, "steps_completed": task.steps_completed,
-        })
+        }, actor)
         return task
 
     def finish(
         self, task_id: UUID, worker_id: str, succeeded: bool,
-        error_code: str | None = None,
+        error_code: str | None = None, actor: str = SYSTEM_ACTOR,
     ) -> TaskRecord:
         now = datetime.now(UTC)
         status = TaskStatus.SUCCEEDED if succeeded else TaskStatus.FAILED
@@ -351,14 +358,14 @@ class TaskOrchestrator:
         if task is None:
             raise KeyError("Task not found")
         if budget_exceeded:
-            self._audit("task.budget_exceeded", task_id, {"worker_id": worker_id})
+            self._audit("task.budget_exceeded", task_id, {"worker_id": worker_id}, actor)
             raise TimeoutError(task.note)
         self._audit("task.succeeded" if succeeded else "task.failed", task_id, {
             "worker_id": worker_id, "error_code": error_code,
-        })
+        }, actor)
         return task
 
-    def cancel(self, task_id: UUID) -> TaskRecord | None:
+    def cancel(self, task_id: UUID, actor: str = SYSTEM_ACTOR) -> TaskRecord | None:
         now = datetime.now(UTC)
         note = "Cancelled; worker lease revoked and further completion is rejected."
         with self._connect() as connection:
@@ -376,7 +383,7 @@ class TaskOrchestrator:
             connection.commit()
         task = self.get(task_id)
         if task is not None and cursor.rowcount == 1:
-            self._audit("task.cancelled", task_id, {"worker_id": task.worker_id})
+            self._audit("task.cancelled", task_id, {"worker_id": task.worker_id}, actor)
         return task
 
     @staticmethod

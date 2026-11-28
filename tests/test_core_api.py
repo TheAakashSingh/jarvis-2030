@@ -1,8 +1,9 @@
+from auth_helpers import API_HEADERS
 from fastapi.testclient import TestClient
 
 from jarvis_core.main import app
 
-client = TestClient(app)
+client = TestClient(app, headers=API_HEADERS)
 
 
 def test_health() -> None:

@@ -1,5 +1,6 @@
 from typing import Any, TypedDict
 
+from jarvis_core.audit import SYSTEM_ACTOR
 from jarvis_core.capabilities import ToolRegistry
 
 
@@ -12,6 +13,7 @@ class JarvisGraphState(TypedDict, total=False):
     arguments: dict[str, Any]
     result: dict[str, Any]
     error: str
+    actor: str
 
 
 def _langgraph_imports():
@@ -69,7 +71,11 @@ def build_supervisor_graph(registry: ToolRegistry):
     def execute(state: JarvisGraphState) -> JarvisGraphState:
         tool_name = state.get("tool_name", "")
         try:
-            result = registry.invoke(tool_name, state.get("arguments", {}))
+            result = registry.invoke(
+                tool_name,
+                state.get("arguments", {}),
+                actor=state.get("actor", SYSTEM_ACTOR),
+            )
         except (KeyError, PermissionError, ValueError) as exc:
             return {"status": "blocked" if isinstance(exc, PermissionError) else "failed",
                     "error": str(exc)}

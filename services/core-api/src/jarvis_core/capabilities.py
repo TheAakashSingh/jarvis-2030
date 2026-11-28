@@ -8,7 +8,7 @@ from typing import Any
 from uuid import UUID
 
 from jarvis_core.approvals import ApprovalStore
-from jarvis_core.audit import AuditLog
+from jarvis_core.audit import SYSTEM_ACTOR, AuditLog
 from jarvis_core.memory import SQLiteMemoryStore
 from jarvis_core.security import OBSERVE_ALLOWLIST, ActionProposal, PermissionTier, evaluate_action
 from jarvis_core.system_tools import system_health
@@ -54,15 +54,18 @@ class ToolRegistry:
         else:
             self._emergency_stop_path.unlink(missing_ok=True)
         event = "emergency_stop.activated" if enabled else "emergency_stop.released"
-        self._audit(event, actor, {"enabled": enabled})
+        self._audit(event, "emergency-stop", {"enabled": enabled}, actor=actor)
 
     def _audit(
-        self, event_type: str, name: str, details: dict[str, Any] | None = None
+        self,
+        event_type: str,
+        name: str,
+        details: dict[str, Any] | None = None,
+        *,
+        actor: str = SYSTEM_ACTOR,
     ) -> None:
         if self._audit_log is not None:
-            self._audit_log.append(
-                event_type, actor="jarvis-core", subject=name, details=details
-            )
+            self._audit_log.append(event_type, actor=actor, subject=name, details=details)
 
     def register(self, spec: ToolSpec) -> None:
         if spec.name in self._tools:
@@ -93,13 +96,16 @@ class ToolRegistry:
         approval_id: UUID | None = None,
         target: str = "jarvis-local-runtime",
         rationale: str = "Invocation requested through the JARVIS capability registry",
+        *,
+        actor: str = SYSTEM_ACTOR,
     ) -> dict[str, Any]:
+        """Run a tool through policy. `actor` is the authenticated principal."""
         spec = self._tools.get(name)
         if spec is None:
-            self._audit("tool.unknown", name)
+            self._audit("tool.unknown", name, actor=actor)
             raise KeyError(f"Unknown tool: {name}")
         if self.emergency_stopped and spec.tier != PermissionTier.OBSERVE:
-            self._audit("tool.emergency_stop_denied", name)
+            self._audit("tool.emergency_stop_denied", name, actor=actor)
             raise PermissionError("JARVIS emergency stop is active")
         payload = arguments or {}
         encoded = json.dumps(
@@ -115,15 +121,24 @@ class ToolRegistry:
         )
         decision = evaluate_action(action)
         if not decision.allowed:
-            approved = (
-                approval_id is not None
-                and self._approval_store is not None
-                and self._approval_store.consume(approval_id, action)
-            )
+            approved = False
+            if approval_id is not None and self._approval_store is not None:
+                try:
+                    approved = self._approval_store.consume(approval_id, action)
+                except Exception as exc:
+                    # Fail closed: an unreadable approval store never permits execution.
+                    self._audit(
+                        "tool.approval_error", spec.name,
+                        {"arguments_sha256": arguments_digest,
+                         "error_type": type(exc).__name__},
+                        actor=actor,
+                    )
+                    raise PermissionError("Approval store unavailable; action denied") from exc
             if not approved:
                 self._audit(
                     "tool.denied", spec.name,
                     {"arguments_sha256": arguments_digest, "reason": decision.reason},
+                    actor=actor,
                 )
                 raise PermissionError(decision.reason)
             decision.allowed = True
@@ -131,6 +146,7 @@ class ToolRegistry:
             self._audit(
                 "tool.approval_consumed", spec.name,
                 {"approval_id": str(approval_id), "arguments_sha256": arguments_digest},
+                actor=actor,
             )
         try:
             result = spec.handler(payload)
@@ -138,11 +154,13 @@ class ToolRegistry:
             self._audit(
                 "tool.failed", spec.name,
                 {"arguments_sha256": arguments_digest, "error_type": type(exc).__name__},
+                actor=actor,
             )
             raise
         self._audit(
             "tool.completed", spec.name,
             {"arguments_sha256": arguments_digest},
+            actor=actor,
         )
         return {
             "tool": spec.name,

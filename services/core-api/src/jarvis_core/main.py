@@ -1,4 +1,5 @@
-import hmac
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Annotated
@@ -8,16 +9,17 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
-from starlette.responses import JSONResponse
 
+from jarvis_core import __version__
 from jarvis_core.agents import agent_catalog
-from jarvis_core.approval_api import _principal
 from jarvis_core.approval_api import router as approval_router
 from jarvis_core.approvals import ApprovalStore
 from jarvis_core.audit import AuditLog
+from jarvis_core.auth import require_admin_token, require_api_token
 from jarvis_core.capabilities import build_core_registry
 from jarvis_core.config import settings
 from jarvis_core.langgraph_adapter import build_supervisor_graph
+from jarvis_core.limits import RequestBodyLimitMiddleware
 from jarvis_core.memory import MemoryCreate, build_memory_store
 from jarvis_core.orchestration import IdempotencyConflict, TaskOrchestrator
 from jarvis_core.providers import ModelRequest, OllamaProvider
@@ -34,14 +36,42 @@ from jarvis_core.security import ActionProposal, PermissionTier, evaluate_action
 from jarvis_core.system_tools import system_health
 from jarvis_core.voice import InvalidAudio, VoiceDependencyMissing, VoiceTranscriber
 
+Principal = Annotated[str, Depends(require_api_token)]
+AdminPrincipal = Annotated[str, Depends(require_admin_token)]
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    """Refuse to serve without credentials: authentication is never optional."""
+    if not settings.api_token:
+        raise RuntimeError("JARVIS_API_TOKEN is required; refusing to start unauthenticated")
+    yield
+
+
 app = FastAPI(
     title="JARVIS 2030 Core API",
-    version="0.9.0",
+    version=__version__,
     description=(
-        "JARVIS control plane with authenticated API access, durable task intake, "
-        "hash-chained audit and policy-gated capabilities."
+        "JARVIS control plane with mandatory authenticated API access, durable task "
+        "intake, hash-chained audit and policy-gated capabilities."
     ),
+    lifespan=lifespan,
+    # Interactive docs and the schema are only exposed in development.
+    docs_url="/docs" if settings.env == "development" else None,
+    redoc_url="/redoc" if settings.env == "development" else None,
+    openapi_url="/openapi.json" if settings.env == "development" else None,
+    # Protected by default: only auth.PUBLIC_ROUTE_PATHS are exempt.
+    dependencies=[Depends(require_api_token)],
 )
+
+
+def _body_limit_for_path(path: str) -> int:
+    if path == "/v1/voice/transcribe":
+        return settings.max_audio_body_bytes
+    return settings.max_json_body_bytes
+
+
+app.add_middleware(RequestBodyLimitMiddleware, limit_for_path=_body_limit_for_path)
 app.include_router(approval_router)
 
 audit_log = AuditLog(settings.audit_db_path)
@@ -55,34 +85,6 @@ tool_registry = build_core_registry(
     approval_store,
     emergency_stop_path=settings.emergency_stop_path,
 )
-
-
-@app.middleware("http")
-async def authenticate_api_requests(request: Request, call_next):
-    """Protect every general API route when an API token is configured.
-
-    Approval routes retain their separate admin-token dependency. Health and
-    OpenAPI endpoints remain available for local liveness/documentation checks.
-    Without an API token, Settings permits only loopback binding.
-    """
-    path = request.url.path
-    is_api = path.startswith("/v1/")
-    is_approval_api = path == "/v1/approvals" or path.startswith("/v1/approvals/")
-    if is_api and not is_approval_api and settings.api_token:
-        authorization = request.headers.get("authorization", "")
-        scheme, _, supplied = authorization.partition(" ")
-        if scheme.lower() != "bearer" or not supplied or not hmac.compare_digest(
-            supplied, settings.api_token
-        ):
-            return JSONResponse(
-                {"detail": "Bearer authentication required"},
-                status_code=401,
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        request.state.principal = "api-token"
-    elif is_api and not is_approval_api:
-        request.state.principal = "local-loopback"
-    return await call_next(request)
 
 
 @app.get("/health", tags=["system"])
@@ -100,15 +102,15 @@ async def system_info() -> dict[str, str]:
 
 
 @app.post("/v1/voice/transcribe", tags=["voice"])
-async def transcribe_voice(request: Request) -> dict[str, object]:
+async def transcribe_voice(request: Request, principal: Principal) -> dict[str, object]:
     content_type = request.headers.get("content-type", "").split(";", 1)[0].lower()
     if content_type not in {"audio/wav", "audio/x-wav"}:
         raise HTTPException(status_code=415, detail="Send audio as audio/wav")
     payload = await request.body()
     if not payload:
         raise HTTPException(status_code=400, detail="Audio body is empty")
-    if len(payload) > 5_000_000:
-        raise HTTPException(status_code=413, detail="WAV payload exceeds 5 MB")
+    if len(payload) > settings.max_audio_body_bytes:
+        raise HTTPException(status_code=413, detail="WAV payload is too large")
 
     temporary_path: Path | None = None
     try:
@@ -126,7 +128,7 @@ async def transcribe_voice(request: Request) -> dict[str, object]:
 
     audit_log.append(
         "voice.transcribed",
-        getattr(request.state, "principal", "local-loopback"),
+        principal,
         "speech-input",
         {"language": result["language"], "text_length": len(result["text"])},
     )
@@ -140,14 +142,14 @@ async def verify_audit_log() -> dict[str, object]:
 
 @app.get("/v1/emergency-stop", tags=["security"])
 async def emergency_stop_status(
-    principal: Annotated[str, Depends(_principal)],
+    principal: AdminPrincipal,
 ) -> dict[str, object]:
     return {"active": tool_registry.emergency_stopped, "principal": principal}
 
 
 @app.post("/v1/emergency-stop", tags=["security"])
 async def activate_emergency_stop(
-    principal: Annotated[str, Depends(_principal)],
+    principal: AdminPrincipal,
 ) -> dict[str, object]:
     tool_registry.set_emergency_stop(True, principal)
     return {"active": True}
@@ -155,7 +157,7 @@ async def activate_emergency_stop(
 
 @app.delete("/v1/emergency-stop", tags=["security"])
 async def release_emergency_stop(
-    principal: Annotated[str, Depends(_principal)],
+    principal: AdminPrincipal,
 ) -> dict[str, object]:
     tool_registry.set_emergency_stop(False, principal)
     return {"active": tool_registry.emergency_stopped}
@@ -167,7 +169,7 @@ async def list_agents() -> dict[str, object]:
 
 
 @app.post("/v1/tasks", response_model=TaskRecord, status_code=202, tags=["tasks"])
-async def submit_task(request: TaskRequest) -> TaskRecord:
+async def submit_task(request: TaskRequest, principal: Principal) -> TaskRecord:
     try:
         return orchestrator.accept(
             TaskRecord(
@@ -177,7 +179,8 @@ async def submit_task(request: TaskRequest) -> TaskRecord:
                 deadline_at=request.deadline_at,
                 max_runtime_seconds=request.max_runtime_seconds,
                 max_steps=request.max_steps,
-            )
+            ),
+            actor=principal,
         )
     except IdempotencyConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -186,19 +189,25 @@ async def submit_task(request: TaskRequest) -> TaskRecord:
 @app.post("/v1/worker/claim", response_model=TaskRecord | None, tags=["workers"])
 async def worker_claim(
     request: WorkerClaimRequest,
-    principal: Annotated[str, Depends(_principal)],
+    principal: AdminPrincipal,
 ) -> TaskRecord | None:
-    return orchestrator.claim_next(request.worker_id, request.lease_seconds)
+    # Emergency stop halts dispatch: queued work stays queued (intake and cancel remain
+    # allowed because tasks are inert records) and no worker receives a lease.
+    if tool_registry.emergency_stopped:
+        return None
+    return orchestrator.claim_next(request.worker_id, request.lease_seconds, actor=principal)
 
 
 @app.post("/v1/worker/{task_id}/heartbeat", response_model=TaskRecord, tags=["workers"])
 async def worker_heartbeat(
     task_id: UUID,
     request: WorkerTaskRequest,
-    principal: Annotated[str, Depends(_principal)],
+    principal: AdminPrincipal,
 ) -> TaskRecord:
     try:
-        return orchestrator.heartbeat(task_id, request.worker_id, request.lease_seconds)
+        return orchestrator.heartbeat(
+            task_id, request.worker_id, request.lease_seconds, actor=principal
+        )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except PermissionError as exc:
@@ -211,10 +220,10 @@ async def worker_heartbeat(
 async def worker_complete(
     task_id: UUID,
     request: WorkerTaskRequest,
-    principal: Annotated[str, Depends(_principal)],
+    principal: AdminPrincipal,
 ) -> TaskRecord:
     try:
-        return orchestrator.finish(task_id, request.worker_id, succeeded=True)
+        return orchestrator.finish(task_id, request.worker_id, succeeded=True, actor=principal)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except PermissionError as exc:
@@ -225,11 +234,12 @@ async def worker_complete(
 async def worker_fail(
     task_id: UUID,
     request: WorkerFailureRequest,
-    principal: Annotated[str, Depends(_principal)],
+    principal: AdminPrincipal,
 ) -> TaskRecord:
     try:
         return orchestrator.finish(
-            task_id, request.worker_id, succeeded=False, error_code=request.error_code
+            task_id, request.worker_id, succeeded=False, error_code=request.error_code,
+            actor=principal,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -256,8 +266,8 @@ async def get_task(task_id: UUID) -> TaskRecord:
 
 
 @app.post("/v1/tasks/{task_id}/cancel", response_model=TaskRecord, tags=["tasks"])
-async def cancel_task(task_id: UUID) -> TaskRecord:
-    task = orchestrator.cancel(task_id)
+async def cancel_task(task_id: UUID, principal: Principal) -> TaskRecord:
+    task = orchestrator.cancel(task_id, actor=principal)
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
     return task
@@ -289,7 +299,9 @@ async def read_system_health() -> dict[str, object]:
 
 
 @app.post("/v1/tools/{tool_name}/invoke", tags=["tools"])
-async def invoke_tool(tool_name: str, request: ToolInvokeRequest) -> dict[str, object]:
+async def invoke_tool(
+    tool_name: str, request: ToolInvokeRequest, principal: Principal
+) -> dict[str, object]:
     try:
         return tool_registry.invoke(
             tool_name,
@@ -297,6 +309,7 @@ async def invoke_tool(tool_name: str, request: ToolInvokeRequest) -> dict[str, o
             approval_id=request.approval_id,
             target=request.target,
             rationale=request.rationale,
+            actor=principal,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -307,11 +320,17 @@ async def invoke_tool(tool_name: str, request: ToolInvokeRequest) -> dict[str, o
 
 
 @app.post("/v1/supervisor/execute", tags=["agents"])
-async def supervisor_execute(request: SupervisorExecutionRequest) -> dict[str, object]:
+async def supervisor_execute(
+    request: SupervisorExecutionRequest, principal: Principal
+) -> dict[str, object]:
     try:
         graph = build_supervisor_graph(tool_registry)
         result = graph.invoke(
-            {"tool_name": request.tool_name, "arguments": request.arguments}
+            {
+                "tool_name": request.tool_name,
+                "arguments": request.arguments,
+                "actor": principal,
+            }
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -334,11 +353,11 @@ async def ollama_generate(request: ModelRequest) -> dict[str, str | bool]:
 
 
 @app.post("/v1/memory", status_code=201, tags=["memory"])
-async def create_memory(record: MemoryCreate, request: Request) -> dict[str, object]:
+async def create_memory(record: MemoryCreate, principal: Principal) -> dict[str, object]:
     saved = memory_store.add(record)
     audit_log.append(
         "memory.created",
-        getattr(request.state, "principal", "local-loopback"),
+        principal,
         str(saved["id"]),
         {"kind": record.kind, "source": record.source, "retention": record.retention},
     )
@@ -347,24 +366,24 @@ async def create_memory(record: MemoryCreate, request: Request) -> dict[str, obj
 
 @app.get("/v1/memory/export", tags=["memory"])
 async def export_memory(
-    request: Request,
+    principal: Principal,
     limit: Annotated[int, Query(ge=1, le=10000)] = 1000,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict[str, object]:
     items = memory_store.export_all(limit=limit, offset=offset)
     audit_log.append(
-        "memory.exported", getattr(request.state, "principal", "local-loopback"),
+        "memory.exported", principal,
         "memory-store", {"count": len(items), "limit": limit, "offset": offset},
     )
     return {"items": items, "count": len(items), "limit": limit, "offset": offset}
 
 
 @app.delete("/v1/memory/{memory_id}", tags=["memory"])
-async def delete_memory(memory_id: int, request: Request) -> dict[str, object]:
+async def delete_memory(memory_id: int, principal: Principal) -> dict[str, object]:
     if not memory_store.delete(memory_id):
         raise HTTPException(status_code=404, detail="Memory record not found")
     audit_log.append(
-        "memory.deleted", getattr(request.state, "principal", "local-loopback"), str(memory_id)
+        "memory.deleted", principal, str(memory_id)
     )
     return {"deleted": True, "id": memory_id}
 
