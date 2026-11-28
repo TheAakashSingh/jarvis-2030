@@ -48,7 +48,7 @@ tool_registry = build_core_registry(
     memory_store,
     audit_log,
     approval_store,
-    emergency_stop_path="./data/EMERGENCY_STOP",
+    emergency_stop_path=settings.emergency_stop_path,
 )
 
 
@@ -125,7 +125,7 @@ async def release_emergency_stop(
     principal: Annotated[str, Depends(_principal)],
 ) -> dict[str, object]:
     tool_registry.set_emergency_stop(False, principal)
-    return {"active": False}
+    return {"active": tool_registry.emergency_stopped}
 
 
 @app.get("/v1/agents", tags=["agents"])
