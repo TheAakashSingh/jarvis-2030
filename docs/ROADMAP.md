@@ -17,7 +17,7 @@ The product decisions are locked in [Final Architecture](FINAL_ARCHITECTURE.md):
 - [x] Authenticated approval issuance and consumption at a trusted boundary (single admin bearer principal; no multi-user/dual-control model yet)
 - [x] Idempotent task intake and persisted deadline/runtime/step budget metadata
 - [x] Local hash-chained audit event store for task and tool lifecycle events
-- [ ] Enforced task transition service, runtime budget enforcement and durable worker queue
+- [x] Enforced task transition service, runtime budget enforcement and durable worker queue (SQLite; PostgreSQL queue pending)
 - [ ] Retry and cancellation propagation to workers
 - [x] Local emergency stop for non-observe capability execution
 

@@ -9,6 +9,7 @@ services:
       JARVIS_TASK_DB_PATH: /data/tasks.db
       JARVIS_APPROVAL_DB_PATH: /data/approvals.db
       JARVIS_AUDIT_DB_PATH: /data/audit.db
+      JARVIS_CONVERSATION_DB_PATH: /data/conversations.db
       JARVIS_EMERGENCY_STOP_PATH: /data/EMERGENCY_STOP
       # Authentication is mandatory: compose refuses to start without these.
       JARVIS_API_TOKEN: ${JARVIS_API_TOKEN:?set JARVIS_API_TOKEN in .env (openssl rand -hex 32)}

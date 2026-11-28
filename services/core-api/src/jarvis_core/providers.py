@@ -1,3 +1,5 @@
+import json
+from collections.abc import AsyncIterator
 from typing import Any, Protocol
 
 import httpx
@@ -21,6 +23,10 @@ class ModelResponse(BaseModel):
 class ModelProvider(Protocol):
     async def generate(self, request: ModelRequest) -> ModelResponse: ...
 
+    def stream(self, request: ModelRequest) -> AsyncIterator[str]: ...
+
+    async def health(self) -> dict[str, object]: ...
+
 
 class OllamaProvider:
     """Small HTTP adapter for an Ollama-compatible /api/generate endpoint."""
@@ -31,17 +37,55 @@ class OllamaProvider:
         self.model = model
         self.timeout_seconds = timeout_seconds
 
-    async def generate(self, request: ModelRequest) -> ModelResponse:
-        selected_model = request.model or self.model
+    def _payload(self, request: ModelRequest, stream: bool) -> dict[str, Any]:
         prompt = request.prompt
         if request.system:
             prompt = f"System instructions:\n{request.system}\n\nUser request:\n{prompt}"
-        payload: dict[str, Any] = {
-            "model": selected_model,
+        return {
+            "model": request.model or self.model,
             "prompt": prompt,
-            "stream": False,
+            "stream": stream,
             "options": {"temperature": request.temperature},
         }
+
+    async def stream(self, request: ModelRequest) -> AsyncIterator[str]:
+        """Yield response text chunks as the local model produces them."""
+        payload = self._payload(request, stream=True)
+        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            async with client.stream(
+                "POST", f"{self.base_url}/api/generate", json=payload
+            ) as response:
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if not line.strip():
+                        continue
+                    try:
+                        data = json.loads(line)
+                    except ValueError:
+                        continue
+                    chunk = str(data.get("response", ""))
+                    if chunk:
+                        yield chunk
+                    if data.get("done"):
+                        return
+
+    async def health(self) -> dict[str, object]:
+        """Report reachability and whether the configured model is installed."""
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as client:
+                response = await client.get(f"{self.base_url}/api/tags")
+                response.raise_for_status()
+                names = [str(m.get("name", "")) for m in response.json().get("models", [])]
+        except (httpx.HTTPError, ValueError) as exc:
+            return {"provider": "ollama", "reachable": False, "model": self.model,
+                    "model_installed": False, "error": type(exc).__name__}
+        installed = any(n == self.model or n.split(":")[0] == self.model for n in names)
+        return {"provider": "ollama", "reachable": True, "model": self.model,
+                "model_installed": installed, "available_models": names[:20]}
+
+    async def generate(self, request: ModelRequest) -> ModelResponse:
+        selected_model = request.model or self.model
+        payload = self._payload(request, stream=False)
         async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
             response = await client.post(f"{self.base_url}/api/generate", json=payload)
             response.raise_for_status()

@@ -67,11 +67,16 @@ Python 3.12 is recommended; CI covers 3.11 and 3.12, a live PostgreSQL migration
 - `POST /v1/worker/claim` — admin-authenticated worker claims one queued task.
 - `POST /v1/worker/{id}/heartbeat` — renew a lease and record one bounded progress step.
 - `POST /v1/worker/{id}/complete` and `/fail` — finish a task while holding its valid lease.
+- `POST /v1/plans/preview` — typed plan with tiers and approval needs; creates nothing.
+- `GET /v1/tasks/{id}/plan`, `/events`, `/stream` (SSE), `/pending-approval` — plan, history, live progress.
+- `POST /v1/tasks/{id}/steps/{step}/approve|reject` and `POST /v1/tasks/{id}/requeue` — admin only.
+- `POST /v1/conversations`, `GET /v1/conversations/{id}`, `POST .../messages` (labelled context), `GET .../context` (inspect), `DELETE .../messages` (clear), `POST .../chat/stream` (SSE chat).
+- `GET /v1/models/health` — local model provider reachability.
 - `POST /v1/policy/evaluate` — evaluate a permission proposal.
 - `POST /v1/models/ollama/generate` — local Ollama generation.
 - `POST /v1/voice/transcribe` — bounded 16 kHz mono PCM WAV transcription.
 - `POST /v1/memory` and `GET /v1/memory` — local memory.
 
-Task intake supports idempotency keys. The local queue now supports atomic claims, worker leases, lease recovery, deadline/runtime/step-budget enforcement, heartbeat and cancellation revocation. This is a SQLite-backed single-node worker protocol: it does not yet launch a worker process or execute user goals. Worker endpoints use the shared admin bearer token; per-worker credentials, mTLS, distributed queueing and sandboxed handlers remain future work. No sensitive production tool is registered yet.
+Task intake supports idempotency keys. Tasks follow a validated state machine with durable event history. The runtime (`JARVIS_LOCAL_WORKER_ENABLED=true` for the embedded worker, or `jarvis-worker`) plans with a rule-based or validated Ollama planner, enforces deadline/runtime/step budgets, stops at approval gates for exact actions, retries read-only steps with backoff, recovers after restarts, and only marks a task succeeded after its acceptance checks pass. The queue is SQLite-backed and single-node; per-worker credentials, mTLS, a PostgreSQL queue and sandboxed browser/coding workers remain future work. See [ADR 0005](docs/adr/0005-task-runtime-and-conversation-boundaries.md) and [Traceability](docs/TRACEABILITY.md) for what is and is not done.
 
 See [Integration Status](docs/INTEGRATION_STATUS.md), [Security](docs/SECURITY.md), [Threat Model](docs/THREAT_MODEL.md), [Upstream Adoption Plan](docs/UPSTREAM_ADOPTION_PLAN.md) and [Roadmap](docs/ROADMAP.md).

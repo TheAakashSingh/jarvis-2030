@@ -18,7 +18,7 @@ Run `scripts/verify.sh` before changing any status.
 | Req (blueprint) | Requirement | Status | Code | Tests / evidence |
 |---|---|---|---|---|
 | 10 P0 | Reproducible setup, lint, types, coverage, dependency scan | Done | `scripts/verify.sh`, `pyproject.toml`, `.github/workflows/ci.yml` | CI runs `scripts/verify.sh`; coverage floor in `[tool.coverage.report]` |
-| 10 P0 | ADRs | Done | `docs/adr/0001`-`0004` | n/a |
+| 10 P0 | ADRs | Done | `docs/adr/0001`-`0005` | n/a |
 | 10 P0 | Threat model + trust-boundary diagram | Done | `docs/THREAT_MODEL.md` | n/a |
 | 10 P0 | API versioning and compatibility rules | Done | ADR 0003, `tests/contracts/v1_operations.json` | `tests/test_api_contract.py` |
 | 10 P0 | Single-source version | Done | `jarvis_core/__init__.py` | OpenAPI version equals package metadata |
@@ -55,14 +55,20 @@ in the blueprint have passing tests.
 
 | Req (blueprint) | Requirement | Status | Code | Tests / evidence |
 |---|---|---|---|---|
-| 5.6 | Durable tasks, idempotency, leased queue, budgets | Partial | `orchestration.py` | `test_orchestration.py`, `test_worker_lifecycle.py`; state machine and events pending |
-| 5.1, 5.2 | Streaming chat, structured planner | Missing | n/a | Phase 2 |
+| 5.6 | Task state machine with validated transitions and event history | Done | `taskstate.py`, `orchestration.py` | `tests/test_task_runtime.py` |
+| 5.6 | Durable leased queue (SQLite), idempotency, budgets, cancellation | Done (SQLite) | `orchestration.py`, `runner.py` | `test_orchestration.py`, `test_worker_lifecycle.py`, `test_task_runtime.py` |
+| 5.6 | Durable queue on PostgreSQL | Missing | n/a | Needs a migration and a live PostgreSQL gate |
+| 5.6 | Retry/backoff, dead letter, crash recovery, verified completion | Done | `runner.py`, `orchestration.py` | `test_task_runtime.py`, `test_task_api.py` |
+| 5.6 | Approval gate on exact stored action; admin-only approve/reject | Done | `main.py`, `orchestration.py` | `test_task_api.py::test_full_http_flow_*` |
+| 5.2 | Typed planner (rule-based + validated Ollama), plan preview | Done | `planning.py`, `/v1/plans/preview` | `test_task_runtime.py`, `test_task_api.py` |
+| 5.1 | Streaming chat (SSE) with labelled context and inspect/clear | Done | `conversation.py`, `main.py` | `tests/test_conversation.py` |
+| 5.14 | Provider health + streaming | Done (Ollama) | `providers.py` | `test_conversation.py` (local fake Ollama over HTTP) |
+| 5.14 | Real model end-to-end | External | n/a | Host Ollama has no model installed; run `ollama pull qwen2.5:3b` |
 | 5.7 | Memory lifecycle, retention, deletion, backup | Partial | `memory.py`, `storage.py` | `test_memory.py`; provenance/retention enforcement pending |
 | 5.8 | Voice (capture, wake word, streaming STT, TTS) | Partial | `voice.py` (WAV transcription only) | `test_voice.py` |
 | 5.9 | Dashboard (10 screens, sessions, CSRF) | Partial | `apps/web` | Minimal dashboard only |
 | 5.10 | Desktop application | Missing | n/a | Phase 7 |
 | 5.11, 5.12 | Browser and coding workers | Missing | n/a | Phase 6 |
 | 5.13 | Remote worker fleet | Missing | n/a | Phase 8 |
-| 5.14 | Provider adapters and health checks | Partial | `providers.py` (Ollama) | Phase 2/9 |
 | 7.9, 7.10 | SSRF/egress control, worker sandboxing | Missing | n/a | Phase 6 |
 | 10 P9 | Observability, DR drills, load and failure injection | Missing | n/a | Phase 9 |

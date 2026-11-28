@@ -52,6 +52,9 @@ class Settings(BaseSettings):
     approval_db_path: str = "./data/approvals.db"
     emergency_stop_path: str = "./data/EMERGENCY_STOP"
     audit_db_path: str = "./data/audit.db"
+    conversation_db_path: str = "./data/conversations.db"
+    chat_max_context_chars: int = 12000
+    chat_max_response_chars: int = 20000
 
     @model_validator(mode="after")
     def validate_security_settings(self) -> "Settings":
@@ -97,6 +100,8 @@ class Settings(BaseSettings):
             ("JARVIS_AUTH_FAILURE_WINDOW_SECONDS", self.auth_failure_window_seconds),
             ("JARVIS_MAX_JSON_BODY_BYTES", self.max_json_body_bytes),
             ("JARVIS_MAX_AUDIO_BODY_BYTES", self.max_audio_body_bytes),
+            ("JARVIS_CHAT_MAX_CONTEXT_CHARS", self.chat_max_context_chars),
+            ("JARVIS_CHAT_MAX_RESPONSE_CHARS", self.chat_max_response_chars),
         ):
             if number < 1:
                 raise ValueError(f"{name} must be positive")

@@ -21,6 +21,15 @@ from jarvis_core.audit import AuditLog
 from jarvis_core.auth import require_admin_token, require_api_token
 from jarvis_core.capabilities import build_core_registry
 from jarvis_core.config import settings
+from jarvis_core.conversation import (
+    ChatRequest,
+    ContextMessage,
+    ConversationCreate,
+    ConversationFull,
+    ConversationNotFound,
+    ConversationStore,
+    assemble_context,
+)
 from jarvis_core.langgraph_adapter import build_supervisor_graph
 from jarvis_core.limits import RequestBodyLimitMiddleware
 from jarvis_core.memory import MemoryCreate, build_memory_store
@@ -30,7 +39,7 @@ from jarvis_core.orchestration import (
     TaskOrchestrator,
 )
 from jarvis_core.planning import describe_plan, validate_plan
-from jarvis_core.providers import ModelRequest, OllamaProvider
+from jarvis_core.providers import ModelProvider, ModelRequest, OllamaProvider
 from jarvis_core.runtime import build_planner, build_worker
 from jarvis_core.schemas import (
     EmergencyStopRequest,
@@ -103,6 +112,10 @@ tool_registry = build_core_registry(
     audit_log,
     approval_store,
     emergency_stop_path=settings.emergency_stop_path,
+)
+conversation_store = ConversationStore(settings.conversation_db_path)
+chat_provider: ModelProvider = OllamaProvider(
+    base_url=settings.ollama_base_url, model=settings.ollama_model
 )
 planner = build_planner(settings, tool_registry)
 local_worker = build_worker(settings, orchestrator, tool_registry)
@@ -512,6 +525,149 @@ async def supervisor_execute(
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return result
+
+
+def _conversation_or_404(conversation_id: str, principal: str) -> dict[str, object]:
+    try:
+        return conversation_store.get(conversation_id, principal)
+    except ConversationNotFound as exc:
+        raise HTTPException(status_code=404, detail="Conversation not found") from exc
+
+
+@app.get("/v1/models/health", tags=["models"])
+async def model_health() -> dict[str, object]:
+    return await chat_provider.health()
+
+
+@app.post("/v1/conversations", status_code=201, tags=["conversations"])
+async def create_conversation(
+    request: ConversationCreate, principal: Principal
+) -> dict[str, object]:
+    created = conversation_store.create(principal, request.title)
+    audit_log.append("conversation.created", principal, str(created["id"]))
+    return created
+
+
+@app.get("/v1/conversations", tags=["conversations"])
+async def list_conversations(principal: Principal) -> dict[str, object]:
+    items = conversation_store.list(principal)
+    return {"items": items, "count": len(items)}
+
+
+@app.get("/v1/conversations/{conversation_id}", tags=["conversations"])
+async def get_conversation(conversation_id: str, principal: Principal) -> dict[str, object]:
+    conversation = _conversation_or_404(conversation_id, principal)
+    messages = conversation_store.messages(conversation_id, principal)
+    return {**conversation, "messages": messages}
+
+
+@app.delete("/v1/conversations/{conversation_id}", tags=["conversations"])
+async def delete_conversation(conversation_id: str, principal: Principal) -> dict[str, object]:
+    _conversation_or_404(conversation_id, principal)
+    conversation_store.delete(conversation_id, principal)
+    audit_log.append("conversation.deleted", principal, conversation_id)
+    return {"deleted": True, "id": conversation_id}
+
+
+@app.post("/v1/conversations/{conversation_id}/messages", status_code=201, tags=["conversations"])
+async def add_context_message(
+    conversation_id: str, message: ContextMessage, principal: Principal
+) -> dict[str, object]:
+    """Attach labelled context (fact, assumption, tool observation, model suggestion)."""
+    _conversation_or_404(conversation_id, principal)
+    try:
+        saved = conversation_store.add_message(
+            conversation_id, principal, "user" if message.kind == "user" else "context",
+            message.kind, message.source, message.content,
+        )
+    except ConversationFull as exc:
+        raise HTTPException(status_code=409, detail="Conversation is full; clear it") from exc
+    audit_log.append(
+        "conversation.context_added", principal, conversation_id,
+        {"kind": message.kind, "source": message.source},
+    )
+    return saved
+
+
+@app.get("/v1/conversations/{conversation_id}/context", tags=["conversations"])
+async def inspect_context(conversation_id: str, principal: Principal) -> dict[str, object]:
+    """Show exactly what the model would receive; there is no hidden context."""
+    _conversation_or_404(conversation_id, principal)
+    messages = conversation_store.messages(conversation_id, principal)
+    return assemble_context(messages, settings.chat_max_context_chars)
+
+
+@app.delete("/v1/conversations/{conversation_id}/messages", tags=["conversations"])
+async def clear_context(conversation_id: str, principal: Principal) -> dict[str, object]:
+    _conversation_or_404(conversation_id, principal)
+    removed = conversation_store.clear(conversation_id, principal)
+    audit_log.append("conversation.cleared", principal, conversation_id, {"removed": removed})
+    return {"cleared": True, "removed": removed}
+
+
+def _sse(event: str, payload: object) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload)}\n\n"
+
+
+@app.post("/v1/conversations/{conversation_id}/chat/stream", tags=["conversations"])
+async def chat_stream(
+    conversation_id: str, chat: ChatRequest, request: Request, principal: Principal
+) -> StreamingResponse:
+    """Stream a model reply as server-sent events: ``token`` ... ``done`` or ``error``."""
+    _conversation_or_404(conversation_id, principal)
+    try:
+        user_message = conversation_store.add_message(
+            conversation_id, principal, "user", "user", principal, chat.message
+        )
+    except ConversationFull as exc:
+        raise HTTPException(status_code=409, detail="Conversation is full; clear it") from exc
+    context = assemble_context(
+        conversation_store.messages(conversation_id, principal), settings.chat_max_context_chars
+    )
+    model_request = ModelRequest(
+        prompt=context["prompt"], system=context["system"],
+        model=chat.model, temperature=chat.temperature,
+    )
+    audit_log.append(
+        "chat.requested", principal, conversation_id,
+        {"message_id": user_message["id"], "context_characters": context["characters"],
+         "dropped": len(context["dropped_message_ids"])},
+    )
+
+    async def generate() -> AsyncIterator[str]:
+        parts: list[str] = []
+        size = 0
+        yield _sse("start", {"message_id": user_message["id"]})
+        try:
+            async for chunk in chat_provider.stream(model_request):
+                if await request.is_disconnected():
+                    return
+                size += len(chunk)
+                if size > settings.chat_max_response_chars:
+                    yield _sse("error", {"detail": "Response exceeded the size limit"})
+                    return
+                parts.append(chunk)
+                yield _sse("token", {"text": chunk})
+        except httpx.TimeoutException:
+            yield _sse("error", {"detail": "Local model request timed out"})
+            return
+        except httpx.HTTPError:
+            yield _sse("error", {"detail": "Local model provider is unavailable"})
+            return
+        reply = "".join(parts).strip()
+        if reply:
+            saved = conversation_store.add_message(
+                conversation_id, principal, "assistant", "model_suggestion", "model", reply
+            )
+            yield _sse("done", {"message_id": saved["id"], "characters": len(reply)})
+        else:
+            yield _sse("error", {"detail": "Model returned no text"})
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.post("/v1/models/ollama/generate", tags=["models"])
