@@ -74,6 +74,7 @@ async function enterApp(session) {
   setText("#who", `${session.principal}${session.is_admin ? " (admin)" : ""}`);
   document.body.dataset.admin = String(session.is_admin);
   route();
+  document.dispatchEvent(new Event("jarvis:ready"));
   await refreshHealth();
   clearInterval(state.timer);
   state.timer = setInterval(refreshHealth, 15000);
@@ -187,6 +188,7 @@ $("#chat-form").addEventListener("submit", guard("#chat-message", async (event) 
     }
     log.scrollTop = log.scrollHeight;
   }
+  if (window.onChatReply) window.onChatReply(reply.querySelector("p").textContent);
 }));
 $("#ctx-form").addEventListener("submit", guard("#chat-message", async (event) => {
   event.preventDefault();

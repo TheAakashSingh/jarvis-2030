@@ -13,7 +13,7 @@ HEADERS = {
     b"referrer-policy": b"no-referrer",
     b"cross-origin-opener-policy": b"same-origin",
     b"cross-origin-resource-policy": b"same-origin",
-    b"permissions-policy": b"camera=(), geolocation=(), payment=()",
+    b"permissions-policy": b"camera=(), geolocation=(), payment=(), microphone=(self)",
 }
 
 

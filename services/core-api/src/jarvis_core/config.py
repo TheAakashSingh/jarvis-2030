@@ -43,6 +43,20 @@ class Settings(BaseSettings):
     session_absolute_seconds: int = 8 * 3600
     session_cookie_secure: bool = False
 
+    # Voice. Audio is never retained; there is deliberately no setting to turn retention on.
+    voice_enabled: bool = True
+    voice_max_sessions_per_principal: int = 2
+    voice_max_utterance_seconds: int = 60
+    voice_idle_timeout_seconds: int = 30
+    voice_partial_interval_seconds: float = 2.0
+    voice_max_chunk_bytes: int = 64000
+    voice_wake_word_enabled: bool = False
+    voice_wake_word_model: str = "hey_jarvis"
+    voice_wake_word_threshold: float = 0.5
+    voice_tts_engine: str = "none"  # "none" or "piper"
+    voice_piper_voice_path: str | None = None
+    voice_tts_max_chars: int = 1000
+
     # Task runtime. The embedded worker is opt-in so tests and tooling never race it.
     local_worker_enabled: bool = False
     worker_id: str = "local-worker"
@@ -113,6 +127,19 @@ class Settings(BaseSettings):
         ):
             if ttl < 0:
                 raise ValueError(f"{name} must not be negative")
+        if self.voice_tts_engine not in {"none", "piper"}:
+            raise ValueError("JARVIS_VOICE_TTS_ENGINE must be 'none' or 'piper'")
+        if not 0.0 < self.voice_wake_word_threshold <= 1.0:
+            raise ValueError("JARVIS_VOICE_WAKE_WORD_THRESHOLD must be in (0, 1]")
+        for name, number in (
+            ("JARVIS_VOICE_MAX_SESSIONS_PER_PRINCIPAL", self.voice_max_sessions_per_principal),
+            ("JARVIS_VOICE_MAX_UTTERANCE_SECONDS", self.voice_max_utterance_seconds),
+            ("JARVIS_VOICE_IDLE_TIMEOUT_SECONDS", self.voice_idle_timeout_seconds),
+            ("JARVIS_VOICE_MAX_CHUNK_BYTES", self.voice_max_chunk_bytes),
+            ("JARVIS_VOICE_TTS_MAX_CHARS", self.voice_tts_max_chars),
+        ):
+            if number < 1:
+                raise ValueError(f"{name} must be positive")
         if self.planner not in {"rule-based", "ollama"}:
             raise ValueError("JARVIS_PLANNER must be 'rule-based' or 'ollama'")
         if not PRINCIPAL_PATTERN.fullmatch(self.worker_id):

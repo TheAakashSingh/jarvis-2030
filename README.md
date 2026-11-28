@@ -49,7 +49,7 @@ Python 3.12 is recommended; CI covers 3.11 and 3.12, a live PostgreSQL migration
 - **Audit log:** local append-only, hash-chained task and tool events; integrity can be checked with `GET /v1/audit/verify`.
 - **Memory:** SQLite local mode by default; optional SQLAlchemy PostgreSQL backend selected with `JARVIS_DATABASE_URL`.
 - **OpenHands / Browser Use:** vendored worker sources; runtime adapters are not enabled.
-- **Voice:** bounded WAV transcription adapter; microphone capture, wake-word runtime and TTS are not enabled.
+- **Voice:** push-to-talk and optional wake-word capture from the dashboard, energy VAD endpointing, streaming faster-whisper transcription with partials, Piper spoken replies with barge-in, and a visible mic indicator. Audio stays in memory only and is discarded when the utterance ends ([ADR 0008](docs/adr/0008-voice-pipeline-and-privacy.md)).
 - **Ollama:** optional local model runtime; runtime availability must be checked on the host.
 
 ## API
@@ -77,6 +77,8 @@ Python 3.12 is recommended; CI covers 3.11 and 3.12, a live PostgreSQL migration
 - `POST /v1/policy/evaluate` — evaluate a permission proposal.
 - `POST /v1/models/ollama/generate` — local Ollama generation.
 - `POST /v1/voice/transcribe` — bounded 16 kHz mono PCM WAV transcription.
+- `GET /v1/voice/status`, `POST /v1/voice/sessions` (`push_to_talk` or `wake_word`), `POST .../{id}/audio` (raw PCM16 chunks, returns VAD events and partial text), `POST .../{id}/finish`, `DELETE .../{id}` — streaming speech input.
+- `POST /v1/voice/speak` (SSE, one PCM chunk per sentence) and `POST /v1/voice/speak/cancel` — spoken replies.
 - `POST /v1/memory`, `GET /v1/memory`, `DELETE /v1/memory/{id}`, `GET /v1/memory/{id}/verify-deleted`, `GET /v1/memory/semantic` (gated) — memory with provenance, retention and verified deletion; `GET /v1/memory/{id}/reveal` and `POST /v1/memory/purge` are admin only; `jarvis-memory` CLI handles backup/restore.
 
 Task intake supports idempotency keys. Tasks follow a validated state machine with durable event history. The runtime (`JARVIS_LOCAL_WORKER_ENABLED=true` for the embedded worker, or `jarvis-worker`) plans with a rule-based or validated Ollama planner, enforces deadline/runtime/step budgets, stops at approval gates for exact actions, retries read-only steps with backoff, recovers after restarts, and only marks a task succeeded after its acceptance checks pass. The queue is SQLite-backed and single-node; per-worker credentials, mTLS, a PostgreSQL queue and sandboxed browser/coding workers remain future work. See [ADR 0005](docs/adr/0005-task-runtime-and-conversation-boundaries.md) and [Traceability](docs/TRACEABILITY.md) for what is and is not done.

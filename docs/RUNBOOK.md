@@ -42,6 +42,23 @@ pytest
 ## Data and privacy
 SQLite data is stored at `JARVIS_MEMORY_DB_PATH` (default `./data/jarvis.db`). This MVP does not encrypt the database at rest. The API requires bearer authentication (`JARVIS_API_TOKEN`, `JARVIS_ADMIN_TOKEN`). Keep the API bound to loopback and do not store credentials or highly sensitive data. Back up the database before upgrades.
 
+## Voice
+
+```bash
+pip install -e '.[voice]'
+# Piper voices: https://github.com/rhasspy/piper/blob/master/VOICES.md (download the .onnx and .onnx.json)
+export JARVIS_VOICE_TTS_ENGINE=piper JARVIS_VOICE_PIPER_VOICE_PATH=/models/en_US-lessac-low.onnx
+export JARVIS_VOICE_WAKE_WORD_ENABLED=true     # optional hands-free mode
+```
+
+Open the dashboard on `http://127.0.0.1:8000` (browsers allow the microphone on loopback or HTTPS
+only), hold "Hold to talk", and optionally tick "Speak replies". The `faster-whisper` model is
+downloaded on first use (`JARVIS_VOICE_MODEL_SIZE`: `tiny.en` for speed, `base`/`small` for accuracy).
+`GET /v1/voice/status` reports what is available and why anything is not. Measure your machine with
+`PYTHONPATH=services/core-api/src python scripts/voice_bench.py --voice /models/en_US-lessac-low.onnx`.
+Real-model tests run with `JARVIS_TEST_PIPER_VOICE=/models/en_US-lessac-low.onnx pytest tests/test_voice_real.py tests/e2e/test_voice_ui.py`
+and skip otherwise. Check the real microphone and speakers by hand before relying on voice.
+
 ## TLS and network exposure
 The API speaks plain HTTP and is meant to bind to loopback. For any remote access, terminate TLS
 at a reverse proxy (for example Caddy or nginx) on the same host, keep `JARVIS_HOST` on loopback,

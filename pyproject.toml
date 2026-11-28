@@ -22,7 +22,7 @@ dependencies = [
 orchestration = ["langgraph>=0.2,<2.0"]
 mcp = ["mcp>=2.0,<3.0"]
 storage = ["sqlalchemy>=2.0,<3.0", "alembic>=1.13,<2.0", "psycopg[binary]>=3.2,<4.0", "pgvector>=0.3,<1.0"]
-voice = ["faster-whisper>=1.0,<2.0", "openwakeword>=0.6,<1.0"]
+voice = ["numpy>=1.26,<3.0", "faster-whisper>=1.0,<2.0", "openwakeword>=0.4,<1.0", "piper-tts>=1.2,<2.0"]
 dev = [
   "pytest>=9.0.3,<10.0",
   "pytest-asyncio>=1.0,<2.0",
@@ -31,6 +31,7 @@ dev = [
   "mypy>=1.11,<2.0",
   "pip-audit>=2.7,<3.0",
   "playwright>=1.49,<2.0",
+  "numpy>=1.26,<3.0",
 ]
 
 [project.scripts]
@@ -59,7 +60,8 @@ select = ["E", "F", "I", "UP", "B"]
 known-first-party = ["jarvis_core"]
 
 [tool.mypy]
-python_version = "3.11"
+# Checked as 3.12 because numpy's stubs use 3.12 syntax; ruff (py311) keeps the code 3.11-safe.
+python_version = "3.12"
 files = ["services/core-api/src/jarvis_core"]
 warn_unused_ignores = true
 warn_redundant_casts = true

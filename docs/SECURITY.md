@@ -38,6 +38,15 @@ Authentication is mandatory ([ADR 0002](adr/0002-mandatory-authentication-and-pr
   CSP ([ADR 0007](adr/0007-browser-sessions-and-csrf.md)); the page never stores the token.
 - Interactive docs and the OpenAPI schema are served only when `JARVIS_ENV=development`.
 
+## Voice privacy
+- Audio is held in memory only, wiped when the utterance finishes, is aborted or the session
+  idles out, and is never written to disk or the audit log; transcripts are returned to the
+  caller and enter the system only if the user sends them to chat ([ADR 0008](adr/0008-voice-pipeline-and-privacy.md)).
+- In wake-word mode nothing is buffered before the wake word fires.
+- The dashboard shows a "MIC LIVE" indicator whenever the microphone stream is open and closes
+  it the moment the button is released, the toggle is cleared or the session expires.
+- Voice sessions are per principal and capped; emergency stop aborts all sessions and playback.
+
 ## Approval semantics
 Approval is bound to the canonical digest of the whole action (tool, tier, target, rationale
 and arguments) and has an expiry. Approval is single-use and is consumed atomically

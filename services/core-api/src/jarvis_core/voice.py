@@ -1,4 +1,5 @@
 import wave
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,23 @@ def validate_wav(path: str | Path, max_duration_seconds: int = 120) -> None:
                 raise InvalidAudio("Audio exceeds the 120-second limit")
     except (wave.Error, EOFError) as exc:
         raise InvalidAudio("Request body is not a valid WAV file") from exc
+
+
+def read_wav_pcm(path: str | Path) -> bytes:
+    """Return the raw PCM16 frames of a WAV that already passed :func:`validate_wav`."""
+    with wave.open(str(path), "rb") as audio:
+        return audio.readframes(audio.getnframes())
+
+
+def pcm16_to_float32(pcm: bytes) -> Any:
+    """Convert PCM16 bytes to the float32 array Whisper expects (no ffmpeg/av decoding)."""
+    try:
+        import numpy
+    except ImportError as exc:
+        raise VoiceDependencyMissing(
+            "Install the optional voice dependencies with pip install -e '.[voice]'"
+        ) from exc
+    return numpy.frombuffer(pcm, dtype=numpy.int16).astype(numpy.float32) / 32768.0
 
 
 class VoiceTranscriber:
@@ -56,10 +74,18 @@ class VoiceTranscriber:
             )
         return self._model
 
+    def available(self) -> bool:
+        return self._model is not None or find_spec("faster_whisper") is not None
+
     def transcribe_file(self, path: str | Path) -> dict[str, Any]:
         validate_wav(path)
+        return self.transcribe_pcm(read_wav_pcm(path))
+
+    def transcribe_pcm(self, pcm: bytes) -> dict[str, Any]:
+        """Transcribe 16 kHz mono PCM16 held in memory; nothing is written to disk."""
+        # Passing decoded samples (not a path) avoids the optional PyAV decoder entirely.
         segments, info = self._get_model().transcribe(
-            str(path),
+            pcm16_to_float32(pcm),
             beam_size=3,
             vad_filter=True,
         )

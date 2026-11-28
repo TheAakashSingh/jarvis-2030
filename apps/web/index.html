@@ -7,6 +7,7 @@
   <title>JARVIS 2030 — Control Center</title>
   <link rel="stylesheet" href="/app.css">
   <script src="/app.js" defer></script>
+  <script src="/voice.js" defer></script>
 </head>
 <body>
   <section id="login-view" class="login" hidden>
@@ -58,6 +59,14 @@
               <button type="submit" data-testid="chat-send">Send</button>
             </form>
             <p id="chat-message" class="message" role="status"></p>
+            <div class="voice-bar" data-testid="voice-bar">
+              <button type="button" id="ptt" class="ptt" data-testid="ptt" disabled aria-pressed="false">🎙 Hold to talk</button>
+              <label class="check"><input type="checkbox" id="hands-free" data-testid="hands-free" disabled> Hands-free (wake word)</label>
+              <label class="check"><input type="checkbox" id="speak-replies" data-testid="speak-replies" disabled> Speak replies</label>
+              <span id="rec-indicator" class="pill danger rec" role="status" hidden data-testid="rec-indicator">● MIC LIVE</span>
+            </div>
+            <p id="voice-status" class="muted" role="status" data-testid="voice-status"></p>
+            <p id="voice-partial" class="muted" data-testid="voice-partial"></p>
           </div>
           <div class="panel">
             <div class="panel-heading"><div><p class="eyebrow">CONTEXT BOUNDARIES</p><h3>What the model sees</h3></div>

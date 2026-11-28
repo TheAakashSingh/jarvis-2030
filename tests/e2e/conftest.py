@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+import wave
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -41,6 +42,28 @@ class FakeOllama(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps({"response": "", "done": True}).encode() + b"\n")
 
 
+PIPER_VOICE = os.environ.get("JARVIS_TEST_PIPER_VOICE")
+SPOKEN_PHRASE = "Hey Jarvis, remember that the launch review is on Tuesday."
+
+
+@pytest.fixture(scope="session")
+def speech_wav(tmp_path_factory) -> Path | None:
+    """A spoken phrase rendered by Piper, played to Chrome as its fake microphone."""
+    if not PIPER_VOICE or not os.path.isfile(PIPER_VOICE):
+        return None
+    pytest.importorskip("piper")
+    from jarvis_core.tts import PiperEngine
+
+    rate, pcm = PiperEngine(PIPER_VOICE).synthesize(SPOKEN_PHRASE)
+    path = tmp_path_factory.mktemp("mic") / "speech.wav"
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        out.writeframes(b"\x00\x00" * rate + pcm + b"\x00\x00" * rate * 3)
+    return path
+
+
 def _free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -48,7 +71,7 @@ def _free_port() -> int:
 
 
 @pytest.fixture(scope="session")
-def server(tmp_path_factory):
+def server(tmp_path_factory, speech_wav):
     from jarvis_core.memory import MemoryCipher
 
     fake = HTTPServer(("127.0.0.1", 0), FakeOllama)
@@ -70,6 +93,12 @@ def server(tmp_path_factory):
         "JARVIS_OLLAMA_BASE_URL": f"http://127.0.0.1:{fake.server_port}",
         "JARVIS_RATE_LIMIT_REQUESTS": "100000",
     }
+    if speech_wav is not None:  # real speech models for the voice UI tests
+        env.update({
+            "JARVIS_VOICE_MODEL_SIZE": "tiny.en", "JARVIS_VOICE_TTS_ENGINE": "piper",
+            "JARVIS_VOICE_PIPER_VOICE_PATH": PIPER_VOICE or "",
+            "JARVIS_VOICE_WAKE_WORD_ENABLED": "true",
+        })
     process = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "jarvis_core.main:app", "--host", "127.0.0.1",
          "--port", str(port), "--log-level", "warning"],
@@ -94,10 +123,13 @@ def server(tmp_path_factory):
 # Module scope: Playwright's sync driver keeps an event loop running in this thread, which
 # would break later tests that call asyncio.run() if it outlived this module.
 @pytest.fixture(scope="module")
-def browser():
+def browser(speech_wav):
+    flags = ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"]
+    if speech_wav is not None:
+        flags.append(f"--use-file-for-fake-audio-capture={speech_wav}")
     with playwright_sync.sync_playwright() as p:
         launched = None
-        for options in ({}, {"channel": "chrome"}):
+        for options in ({"args": flags}, {"channel": "chrome", "args": flags}):
             try:
                 launched = p.chromium.launch(**options)
                 break

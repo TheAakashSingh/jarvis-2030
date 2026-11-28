@@ -1,8 +1,11 @@
 import asyncio
+import base64
 import json
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from importlib.util import find_spec
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Annotated
@@ -74,7 +77,16 @@ from jarvis_core.semantic import run_evaluation, semantic_search
 from jarvis_core.sessions import SESSION_COOKIE
 from jarvis_core.system_tools import system_health
 from jarvis_core.taskstate import InvalidTransition, is_terminal
+from jarvis_core.tts import (
+    PlaybackCoordinator,
+    TtsEngine,
+    TtsUnavailable,
+    build_tts_engine,
+    synthesize_stream,
+)
 from jarvis_core.voice import InvalidAudio, VoiceDependencyMissing, VoiceTranscriber
+from jarvis_core.voice_session import VoiceSessionError, VoiceSessionManager
+from jarvis_core.wakeword import WakeWordUnavailable, build_wake_detector
 from jarvis_core.webheaders import SecurityHeadersMiddleware
 
 Principal = Annotated[str, Depends(require_api_token)]
@@ -144,6 +156,8 @@ app = FastAPI(
 def _body_limit_for_path(path: str) -> int:
     if path == "/v1/voice/transcribe":
         return settings.max_audio_body_bytes
+    if path.startswith("/v1/voice/sessions/") and path.endswith("/audio"):
+        return settings.voice_max_chunk_bytes
     return settings.max_json_body_bytes
 
 
@@ -181,6 +195,27 @@ conversation_store = ConversationStore(settings.conversation_db_path)
 chat_provider: ModelProvider = OllamaProvider(
     base_url=settings.ollama_base_url, model=settings.ollama_model
 )
+playback = PlaybackCoordinator()
+voice_sessions = VoiceSessionManager(
+    voice_transcriber,
+    playback,
+    wake_detector_factory=(
+        (
+            lambda: build_wake_detector(
+                settings.voice_wake_word_model, settings.voice_wake_word_threshold
+            )
+        )
+        if settings.voice_wake_word_enabled
+        else None
+    ),
+    max_sessions_per_principal=settings.voice_max_sessions_per_principal,
+    max_utterance_seconds=settings.voice_max_utterance_seconds,
+    idle_timeout_seconds=settings.voice_idle_timeout_seconds,
+    partial_interval_seconds=settings.voice_partial_interval_seconds,
+    max_chunk_bytes=settings.voice_max_chunk_bytes,
+)
+_tts_cache: dict[str, TtsEngine | None] = {}
+_tts_lock = threading.Lock()
 planner = build_planner(settings, tool_registry)
 local_worker = build_worker(settings, orchestrator, tool_registry)
 
@@ -199,8 +234,170 @@ async def system_info() -> dict[str, str]:
     }
 
 
+def _voice_guard() -> None:
+    if not settings.voice_enabled:
+        raise HTTPException(status_code=403, detail="Voice features are disabled")
+
+
+def _voice_session_guard() -> None:
+    _voice_guard()
+    if tool_registry.emergency_stopped:
+        voice_sessions.abort_all()
+        raise HTTPException(status_code=409, detail="Emergency stop is active; voice is paused")
+
+
+def _tts_engine() -> TtsEngine | None:
+    with _tts_lock:
+        if "engine" not in _tts_cache:
+            _tts_cache["engine"] = build_tts_engine(
+                settings.voice_tts_engine, settings.voice_piper_voice_path
+            )
+        return _tts_cache["engine"]
+
+
+def _voice_http_error(exc: VoiceSessionError) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail=str(exc))
+
+
+@app.get("/v1/voice/status", tags=["voice"])
+async def voice_status(principal: Principal) -> dict[str, object]:
+    """Capabilities and privacy posture for the voice indicator and settings."""
+    wake_ready = settings.voice_wake_word_enabled and find_spec("openwakeword") is not None
+    return {
+        "enabled": settings.voice_enabled,
+        "stt_available": voice_transcriber.available(),
+        "stt_model": settings.voice_model_size,
+        "wake_word": {
+            "enabled": settings.voice_wake_word_enabled,
+            "available": wake_ready,
+            "model": settings.voice_wake_word_model,
+        },
+        "tts": {"engine": settings.voice_tts_engine,
+                "available": settings.voice_tts_engine != "none"},
+        "audio_retention": "none",
+        "active_sessions": voice_sessions.active(principal),
+        "limits": {
+            "max_sessions": settings.voice_max_sessions_per_principal,
+            "max_utterance_seconds": settings.voice_max_utterance_seconds,
+            "max_chunk_bytes": settings.voice_max_chunk_bytes,
+        },
+        "emergency_stop": tool_registry.emergency_stopped,
+    }
+
+
+class VoiceSessionRequest(BaseModel):
+    mode: str = Field(default="push_to_talk", pattern="^(push_to_talk|wake_word)$")
+
+
+@app.post("/v1/voice/sessions", status_code=201, tags=["voice"])
+async def start_voice_session(
+    body: VoiceSessionRequest, principal: Principal
+) -> dict[str, object]:
+    _voice_session_guard()
+    try:
+        session = await run_in_threadpool(voice_sessions.start, principal, body.mode)
+    except VoiceSessionError as exc:
+        raise _voice_http_error(exc) from exc
+    except WakeWordUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    audit_log.append("voice.session_started", principal, session.id, {"mode": body.mode})
+    return {"id": session.id, "mode": session.mode, "state": session.state,
+            "sample_rate": 16000, "format": "pcm_s16le_mono"}
+
+
+@app.post("/v1/voice/sessions/{session_id}/audio", tags=["voice"])
+async def append_voice_audio(
+    session_id: str, request: Request, principal: Principal
+) -> dict[str, object]:
+    _voice_session_guard()
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].lower()
+    if content_type != "application/octet-stream":
+        raise HTTPException(status_code=415, detail="Send raw PCM16 as application/octet-stream")
+    payload = await request.body()
+    try:
+        return await run_in_threadpool(voice_sessions.append, session_id, principal, payload)
+    except VoiceSessionError as exc:
+        raise _voice_http_error(exc) from exc
+
+
+@app.post("/v1/voice/sessions/{session_id}/finish", tags=["voice"])
+async def finish_voice_session(session_id: str, principal: Principal) -> dict[str, object]:
+    _voice_guard()
+    try:
+        result = await run_in_threadpool(voice_sessions.finish, session_id, principal)
+    except VoiceSessionError as exc:
+        raise _voice_http_error(exc) from exc
+    except VoiceDependencyMissing as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    audit_log.append(
+        "voice.session_finished", principal, session_id,
+        {"audio_seconds": result["audio_seconds"], "text_length": len(result["text"])},
+    )
+    return result
+
+
+@app.delete("/v1/voice/sessions/{session_id}", tags=["voice"])
+async def abort_voice_session(session_id: str, principal: Principal) -> dict[str, object]:
+    try:
+        aborted = voice_sessions.abort(session_id, principal)
+    except VoiceSessionError as exc:
+        raise _voice_http_error(exc) from exc
+    audit_log.append("voice.session_aborted", principal, session_id)
+    return {"aborted": aborted}
+
+
+class SpeakRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=5000)
+
+
+@app.post("/v1/voice/speak", tags=["voice"])
+async def speak(body: SpeakRequest, request: Request, principal: Principal) -> StreamingResponse:
+    """Stream synthesised sentences as SSE (``audio`` events with base64 PCM16)."""
+    _voice_guard()
+    if len(body.text) > settings.voice_tts_max_chars:
+        raise HTTPException(status_code=413, detail="Text is too long to speak")
+    try:
+        engine = await run_in_threadpool(_tts_engine)
+    except TtsUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if engine is None:
+        raise HTTPException(status_code=503, detail="No TTS engine is configured")
+    token = playback.begin(principal)
+    next_chunk = synthesize_stream(engine, body.text, token)
+    audit_log.append("voice.speak", principal, engine.name, {"characters": len(body.text)})
+
+    async def generate() -> AsyncIterator[str]:
+        yield _sse("start", {"engine": engine.name})
+        try:
+            while True:
+                chunk = await run_in_threadpool(next_chunk)
+                if chunk is None:
+                    break
+                if await request.is_disconnected():
+                    token.set()
+                    return
+                index, rate, pcm = chunk
+                yield _sse("audio", {"index": index, "sample_rate": rate,
+                                     "pcm": base64.b64encode(pcm).decode()})
+        finally:
+            interrupted = token.is_set()
+            playback.finish(principal, token)
+        yield _sse("interrupted" if interrupted else "done", {})
+
+    return StreamingResponse(
+        generate(), media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.post("/v1/voice/speak/cancel", tags=["voice"])
+async def cancel_speech(principal: Principal) -> dict[str, object]:
+    return {"cancelled": playback.interrupt(principal)}
+
+
 @app.post("/v1/voice/transcribe", tags=["voice"])
 async def transcribe_voice(request: Request, principal: Principal) -> dict[str, object]:
+    _voice_guard()
     content_type = request.headers.get("content-type", "").split(";", 1)[0].lower()
     if content_type not in {"audio/wav", "audio/x-wav"}:
         raise HTTPException(status_code=415, detail="Send audio as audio/wav")
@@ -367,6 +564,9 @@ async def activate_emergency_stop(
     principal: AdminPrincipal, request: EmergencyStopRequest | None = None
 ) -> dict[str, object]:
     tool_registry.set_emergency_stop(True, principal, request.reason if request else None)
+    # Listening and speaking stop immediately; the microphone must not outlive a kill switch.
+    voice_sessions.abort_all()
+    playback.interrupt_all()
     return {"active": True}
 
 
