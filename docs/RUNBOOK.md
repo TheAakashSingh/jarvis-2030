@@ -59,6 +59,17 @@ downloaded on first use (`JARVIS_VOICE_MODEL_SIZE`: `tiny.en` for speed, `base`/
 Real-model tests run with `JARVIS_TEST_PIPER_VOICE=/models/en_US-lessac-low.onnx pytest tests/test_voice_real.py tests/e2e/test_voice_ui.py`
 and skip otherwise. Check the real microphone and speakers by hand before relying on voice.
 
+## Sandboxed workers
+
+```bash
+scripts/build-workers.sh                       # code (small) and browser (about 2 GB with Chromium)
+export JARVIS_SANDBOX_ENABLED=true JARVIS_WORKSPACE=$HOME/projects
+export JARVIS_BROWSER_ALLOWED_DOMAINS=docs.python.org,*.example.org   # enables browser.* tools
+export JARVIS_GIT_PUSH_REMOTES=origin                                  # enables git.push
+```
+
+`GET /v1/sandbox/status` shows Docker and image readiness. Evidence lives in `JARVIS_EVIDENCE_DIR` and is browsable on the dashboard Workers screen. For a hard disk cap put `JARVIS_SANDBOX_DIR` on a quota-limited filesystem. Container tests: `pytest -m docker`. Do not put secrets in task goals or form fields: they appear in plans and approvals.
+
 ## TLS and network exposure
 The API speaks plain HTTP and is meant to bind to loopback. For any remote access, terminate TLS
 at a reverse proxy (for example Caddy or nginx) on the same host, keep `JARVIS_HOST` on loopback,

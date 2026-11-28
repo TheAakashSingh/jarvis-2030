@@ -1,4 +1,5 @@
 """Browser end-to-end fixtures: a real server process, a fake Ollama and system Chrome."""
+import base64
 import json
 import os
 import socket
@@ -64,6 +65,28 @@ def speech_wav(tmp_path_factory) -> Path | None:
     return path
 
 
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
+
+
+@pytest.fixture(scope="session")
+def evidence_seed(tmp_path_factory):
+    """Two sealed evidence bundles written before the server starts (one gets tampered with)."""
+    from jarvis_core.evidence import EvidenceStore
+
+    base = tmp_path_factory.mktemp("evidence")
+    store = EvidenceStore(base)
+    seeded = {}
+    for key in ("good", "tamper"):
+        evidence_id, directory = store.create()
+        (directory / "page.json").write_text(json.dumps({"text": "<b>untrusted</b>"}))
+        (directory / "screenshot.png").write_bytes(PNG)
+        store.seal(evidence_id, {"kind": "browser.read", "summary": f"seeded {key} evidence"})
+        seeded[key] = (evidence_id, directory)
+    return base, seeded
+
+
 def _free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -71,7 +94,7 @@ def _free_port() -> int:
 
 
 @pytest.fixture(scope="session")
-def server(tmp_path_factory, speech_wav):
+def server(tmp_path_factory, speech_wav, evidence_seed):
     from jarvis_core.memory import MemoryCipher
 
     fake = HTTPServer(("127.0.0.1", 0), FakeOllama)
@@ -92,6 +115,7 @@ def server(tmp_path_factory, speech_wav):
         "JARVIS_MEMORY_ENCRYPTION_KEY": MemoryCipher.generate_key(),
         "JARVIS_OLLAMA_BASE_URL": f"http://127.0.0.1:{fake.server_port}",
         "JARVIS_RATE_LIMIT_REQUESTS": "100000",
+        "JARVIS_EVIDENCE_DIR": str(evidence_seed[0]),
     }
     if speech_wav is not None:  # real speech models for the voice UI tests
         env.update({

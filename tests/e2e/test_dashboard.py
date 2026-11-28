@@ -188,3 +188,28 @@ def test_hostile_server_text_is_rendered_as_text_not_markup(make_page):
     expect(page.get_by_test_id("memory-results")).to_contain_text("<img src=x")
     assert page.evaluate("window.__pwned") is None
     assert page.locator("#memory-results img").count() == 0
+
+
+def test_evidence_panel_shows_verified_bundles_and_flags_tampering(make_page, evidence_seed):
+    page = make_page(API_TOKEN)
+    go(page, "workers")
+    items = page.get_by_test_id("evidence-list").locator("li", has_text="seeded good evidence")
+    expect(items).to_have_count(1)
+    items.get_by_test_id("evidence-open").click()
+    expect(page.get_by_test_id("evidence-verified")).to_contain_text("VERIFIED — hashes match")
+    expect(page.get_by_test_id("evidence-files").locator("a")).to_have_count(2)
+    shot = page.get_by_test_id("evidence-shot")
+    expect(shot).to_be_visible()
+    assert page.evaluate("document.querySelector('#evidence-shot').naturalWidth") == 1  # loaded
+    link = page.get_by_test_id("evidence-files").locator("a", has_text="page.json")
+    assert link.get_attribute("rel") == "noopener noreferrer"
+    # untrusted page text is never interpreted as markup
+    body = page.request.get(page.url.split("#")[0] + link.get_attribute("href").lstrip("/"))
+    assert body.headers["content-type"].startswith("text/plain")
+
+    tamper_id, tamper_dir = evidence_seed[1]["tamper"]
+    (tamper_dir / "page.json").write_text("changed after sealing")
+    page.get_by_test_id("evidence-reload").click()
+    row = page.get_by_test_id("evidence-list").locator("li", has_text="seeded tamper evidence")
+    row.get_by_test_id("evidence-open").click()
+    expect(page.get_by_test_id("evidence-verified")).to_contain_text("NOT VERIFIED")

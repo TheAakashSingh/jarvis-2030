@@ -13,7 +13,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
@@ -41,6 +41,7 @@ from jarvis_core.conversation import (
     ConversationStore,
     assemble_context,
 )
+from jarvis_core.evidence import EvidenceError
 from jarvis_core.langgraph_adapter import build_supervisor_graph
 from jarvis_core.limits import RequestBodyLimitMiddleware
 from jarvis_core.memory import (
@@ -88,6 +89,7 @@ from jarvis_core.voice import InvalidAudio, VoiceDependencyMissing, VoiceTranscr
 from jarvis_core.voice_session import VoiceSessionError, VoiceSessionManager
 from jarvis_core.wakeword import WakeWordUnavailable, build_wake_detector
 from jarvis_core.webheaders import SecurityHeadersMiddleware
+from jarvis_core.worker_tools import build_evidence_store, sandbox_status
 
 Principal = Annotated[str, Depends(require_api_token)]
 AdminPrincipal = Annotated[str, Depends(require_admin_token)]
@@ -510,6 +512,47 @@ async def list_workers() -> dict[str, object]:
     }
 
 
+evidence_store = build_evidence_store(settings)
+
+
+@app.get("/v1/evidence", tags=["workers"])
+async def list_evidence(limit: int = Query(default=50, ge=1, le=200)) -> dict[str, object]:
+    return {"items": evidence_store.recent(limit)}
+
+
+@app.get("/v1/evidence/{evidence_id}", tags=["workers"])
+async def get_evidence(evidence_id: str) -> dict[str, object]:
+    try:
+        manifest = evidence_store.manifest(evidence_id)
+        verified = evidence_store.verify(evidence_id)
+    except EvidenceError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {**manifest, "verified": verified}
+
+
+@app.get("/v1/evidence/{evidence_id}/files/{name:path}", tags=["workers"])
+async def download_evidence_file(
+    evidence_id: str, name: str, principal: Principal
+) -> FileResponse:
+    """Evidence is untrusted content: it is served as text or an image, never as a page."""
+    try:
+        path = evidence_store.file_path(evidence_id, name)
+    except EvidenceError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    audit_log.append("evidence.read", principal, evidence_id, {"file": name})
+    is_image = name.endswith(".png")
+    return FileResponse(
+        path,
+        media_type="image/png" if is_image else "text/plain; charset=utf-8",
+        headers={"Content-Disposition": "inline" if is_image else "attachment"},
+    )
+
+
+@app.get("/v1/sandbox/status", tags=["workers"])
+async def get_sandbox_status() -> dict[str, object]:
+    return await asyncio.to_thread(sandbox_status, settings)
+
+
 @app.get("/v1/settings", tags=["system"])
 async def effective_settings() -> dict[str, object]:
     """Non-secret effective configuration for the settings screen."""
@@ -537,6 +580,15 @@ async def effective_settings() -> dict[str, object]:
             "idle_seconds": settings.session_idle_seconds,
             "absolute_seconds": settings.session_absolute_seconds,
             "secure_cookie": settings.session_cookie_secure,
+        },
+        "sandbox": {
+            "enabled": settings.sandbox_enabled,
+            "timeout_seconds": settings.sandbox_timeout_seconds,
+            "memory_mb": settings.sandbox_memory_mb,
+            "browser_allowed_domains": settings.browser_allowed_domains.split(",")
+            if settings.browser_allowed_domains else [],
+            "git_push_remotes": settings.git_push_remotes.split(",")
+            if settings.git_push_remotes else [],
         },
         "emergency_stop_active": tool_registry.emergency_stopped,
     }

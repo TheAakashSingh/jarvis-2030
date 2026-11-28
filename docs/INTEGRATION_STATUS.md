@@ -23,8 +23,8 @@ Updated: 2026-11-28
 
 | Component | Status | Remaining work |
 |---|---|---|
-| OpenHands SDK | Worker disabled | Agent Server process, isolated ephemeral workspace, credentials policy, approval and result verification |
-| Browser Use | Worker disabled | Dedicated browser profile, domain allowlist, session isolation, screenshot/audit capture and write approval |
+| OpenHands SDK | Source vendored; isolation layer implemented and runtime-tested (`code.run`, `code.apply_diff`, `git.commit`, `git.push`); the OpenHands agent loop itself is not wired | An LLM-backed agent inside the code worker image (External: needs a model and credentials) |
+| Browser Use | Source vendored; Playwright browser worker implemented and runtime-tested in containers (`browser.read/submit_form/upload`); Browser Use agent loop not wired | LLM-driven navigation (External) |
 | openWakeWord | Runtime disabled | Audio capture lifecycle, model selection/download, wake-word tuning and privacy controls |
 | faster-whisper | Runtime disabled | Model lifecycle, CPU benchmarking, transcription API and push-to-talk path |
 | EricTechPro/Jarvis | Isolated AGPL-3.0 reference | Separate licence review; do not merge into proprietary core without compliance review |

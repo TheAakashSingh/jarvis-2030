@@ -46,7 +46,10 @@ where = ["services/core-api/src"]
 testpaths = ["tests"]
 pythonpath = ["services/core-api/src"]
 addopts = "-q"
-markers = ["e2e: browser end-to-end tests (need Playwright and a Chrome/Chromium)"]
+markers = [
+  "e2e: browser end-to-end tests (need Playwright and a Chrome/Chromium)",
+  "docker: tests that start real containers (need Docker and the worker images)",
+]
 
 [tool.ruff]
 line-length = 100

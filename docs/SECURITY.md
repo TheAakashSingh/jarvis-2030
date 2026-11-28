@@ -47,6 +47,12 @@ Authentication is mandatory ([ADR 0002](adr/0002-mandatory-authentication-and-pr
   it the moment the button is released, the toggle is cleared or the session expires.
 - Voice sessions are per principal and capped; emergency stop aborts all sessions and playback.
 
+## Sandboxed workers
+- Containers run unprivileged with a read-only root, all capabilities dropped, `no-new-privileges`, bounded CPU, memory, PIDs, time, output and disk, and no network. Browser jobs get a job-private internal network whose only exit is an allowlisting proxy that refuses non-public addresses (loopback, private, link-local, metadata) and connects to the address it checked.
+- Mounts come only from the sandbox directory; the Docker socket and host paths are never mounted. The emergency stop kills running containers.
+- Tool tiers: `code.run`, `browser.read` Operate; `code.apply_diff`, `browser.submit_form` Modify; `git.commit`, `browser.upload` Privileged; `git.push` Critical. All need exact approvals; apply and upload are bound to content digests.
+- Page text, logs and diffs are untrusted data; evidence is sealed with hashes and served as inert text. See [ADR 0009](adr/0009-sandboxed-workers.md) for limits (disk cap is polled; git repo config is trusted).
+
 ## Approval semantics
 Approval is bound to the canonical digest of the whole action (tool, tier, target, rationale
 and arguments) and has an expiry. Approval is single-use and is consumed atomically

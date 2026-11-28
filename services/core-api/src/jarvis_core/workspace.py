@@ -53,7 +53,7 @@ class Workspace:
         return resolved
 
     # ------------------------------------------------------------------ confinement
-    def _is_denied_name(self, name: str) -> bool:
+    def is_denied_name(self, name: str) -> bool:
         lowered = name.lower()
         return any(fnmatch.fnmatch(lowered, pattern) for pattern in DENIED_NAMES)
 
@@ -62,12 +62,20 @@ class Workspace:
             relative = resolved.relative_to(root)
         except ValueError as exc:
             raise WorkspaceError("Path is outside the workspace") from exc
-        if any(self._is_denied_name(part) for part in relative.parts):
+        if any(self.is_denied_name(part) for part in relative.parts):
             raise WorkspaceError("Access to this path is not permitted")
         for denied in self._denied:
             if resolved == denied or denied in resolved.parents:
                 raise WorkspaceError("Access to this path is not permitted")
         return resolved
+
+    def is_allowed(self, path: Path) -> bool:
+        """True if an absolute path is inside the root and not a protected name or directory."""
+        try:
+            self._check(self.root, path)
+        except WorkspaceError:
+            return False
+        return True
 
     def resolve(self, requested: str, *, must_exist: bool = True) -> Path:
         """Resolve a user-supplied path to a confined absolute path or raise."""

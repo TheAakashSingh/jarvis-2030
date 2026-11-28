@@ -40,6 +40,7 @@ class ToolRegistry:
         self._audit_log = audit_log
         self._approval_store = approval_store
         self._emergency_stop_path = Path(emergency_stop_path)
+        self._emergency_hooks: list[Callable[[], object]] = []
 
     @property
     def emergency_stopped(self) -> bool:
@@ -47,6 +48,10 @@ class ToolRegistry:
         return self._emergency_stop_path.exists() or env_value in {
             "1", "true", "yes", "on"
         }
+
+    def add_emergency_stop_hook(self, hook: Callable[[], object]) -> None:
+        """Run `hook` whenever the stop is activated (for example to kill sandbox containers)."""
+        self._emergency_hooks.append(hook)
 
     def set_emergency_stop(
         self, enabled: bool, actor: str, reason: str | None = None
@@ -56,6 +61,12 @@ class ToolRegistry:
             self._emergency_stop_path.write_text("Emergency stop activated", encoding="utf-8")
         else:
             self._emergency_stop_path.unlink(missing_ok=True)
+        if enabled:
+            for hook in self._emergency_hooks:
+                try:
+                    hook()
+                except Exception:  # noqa: BLE001 - the stop itself must always succeed
+                    self._audit("emergency_stop.hook_failed", "emergency-stop", actor=actor)
         event = "emergency_stop.activated" if enabled else "emergency_stop.released"
         self._audit(
             event, "emergency-stop", {"enabled": enabled, "reason": reason}, actor=actor

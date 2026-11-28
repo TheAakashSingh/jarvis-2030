@@ -212,6 +212,16 @@ _READ_FILE = re.compile(
     r"^(?:please\s+)?(?:read|open|show|cat)\s+(?:the\s+)?file\s+(?P<path>[^\s]+)$",
     re.IGNORECASE,
 )
+_RUN_TESTS = re.compile(
+    r"^(?:please\s+)?run\s+(?:the\s+)?(?P<runner>tests?|pytest|ruff|lint)"
+    r"(?:\s+(?:in|for|of|on)\s+(?P<path>\S+))?$",
+    re.IGNORECASE,
+)
+_BROWSE = re.compile(
+    r"^(?:please\s+)?(?:open|read|browse|fetch|visit)\s+(?:the\s+)?"
+    r"(?:(?:page|url|site|website)\s+)?(?P<url>https?://\S+)$",
+    re.IGNORECASE,
+)
 
 
 def _clean_path(raw: str | None) -> str:
@@ -251,7 +261,8 @@ class RuleBasedPlanner:
             reason = (
                 "No registered capability matches: " + "; ".join(unmatched)[:400]
                 + ". Supported: system health, memory search, saving a memory note, "
-                "listing and reading workspace files."
+                "listing and reading workspace files, running tests in a sandbox, "
+                "reading allowlisted web pages."
             )
         if reason and steps:
             # A partially understood goal must not silently run only part of it.
@@ -316,6 +327,36 @@ class RuleBasedPlanner:
                 rationale="Read-only, path-confined, size-bounded file read",
                 expected_output="The text content of the file",
                 acceptance=[AcceptanceCheck(kind="has_key", key="content")],
+            )
+        running = _RUN_TESTS.match(clause)
+        if running and self._has("code.run"):
+            path = _clean_path(running.group("path"))
+            runner = "ruff" if running.group("runner").lower() in {"ruff", "lint"} else "pytest"
+            return PlanStep(
+                id=step_id,
+                description=f"Run {runner} on a sandboxed copy of {path}",
+                tool_name="code.run",
+                arguments={"path": path, "runner": runner},
+                rationale="Runs in a disposable container without network; the workspace is "
+                          "not changed",
+                expected_output="Exit code, test report, logs and a reviewable diff as evidence",
+                acceptance=[AcceptanceCheck(kind="has_key", key="evidence_id"),
+                            AcceptanceCheck(kind="equals", key="passed", value=True)],
+                max_attempts=1,
+            )
+        browsing = _BROWSE.match(clause)
+        if browsing and self._has("browser.read"):
+            url = browsing.group("url").rstrip(".,;)")
+            return PlanStep(
+                id=step_id,
+                description=f"Read the page {url[:100]} in an isolated browser",
+                tool_name="browser.read",
+                arguments={"url": url},
+                rationale="Allowlisted domain, isolated container; page text is untrusted data",
+                expected_output="Page text, screenshot and request log as evidence",
+                acceptance=[AcceptanceCheck(kind="has_key", key="evidence_id"),
+                            AcceptanceCheck(kind="equals", key="ok", value=True)],
+                max_attempts=1,
             )
         if _HEALTH.search(clause) and self._has("system.health"):
             return PlanStep(

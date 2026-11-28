@@ -82,7 +82,11 @@ in the blueprint have passing tests.
 | 5.9 | Shared session store, SSO, multi-user roles | Missing | n/a | In-process sessions, two roles only |
 | 5.9 | Accessibility audit, responsive/mobile QA | Missing | n/a | Semantic HTML and focus styles only; no automated a11y run |
 | 5.10 | Desktop application | Missing | n/a | Phase 7 |
-| 5.11, 5.12 | Browser and coding workers | Missing | n/a | Phase 6 |
+| 5.10 | Path-confined `filesystem.list/read`, secrets and JARVIS data denied | Done | `workspace.py`, `capabilities.py` | `test_workspace.py` |
+| 5.11 | Container-isolated browser worker: domain allowlist, egress proxy, evidence, approvals for submit/upload | Done (Playwright; Browser Use agent loop not wired) | `browser_tools.py`, `egress_proxy.py`, `workers/browser/` | `test_browser_docker.py`, `test_workers_unit.py` |
+| 5.12 | Container-isolated coding worker: disposable workspace, diff and test report, approvals for apply, commit, push | Done (OpenHands agent loop not wired) | `code_tools.py`, `sandbox.py`, `workers/code/` | `test_workers_docker.py`, `test_workers_unit.py` |
+| 5.12 | Sealed, tamper-evident evidence with API and dashboard viewer | Done | `evidence.py`, `/v1/evidence*` | `test_evidence_api.py`, e2e evidence test |
 | 5.13 | Remote worker fleet | Missing | n/a | Phase 8 |
-| 7.9, 7.10 | SSRF/egress control, worker sandboxing | Missing | n/a | Phase 6 |
+| 7.9 | SSRF/egress control | Done | allowlisting proxy blocks non-public addresses, pins resolved IP | `test_workers_unit.py`, `test_browser_docker.py` |
+| 7.10 | Worker sandboxing | Done (Docker; disk cap is polled, not a kernel quota) | `sandbox.py` | `test_workers_docker.py` (non-root, no caps, read-only fs, no network, memory/pids/time/output/disk limits, emergency-stop kill) |
 | 10 P9 | Observability, DR drills, load and failure injection | Missing | n/a | Phase 9 |

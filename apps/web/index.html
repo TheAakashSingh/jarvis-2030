@@ -158,6 +158,16 @@
         <div class="panel"><div class="panel-heading"><div><p class="eyebrow">EXECUTION</p><h3>Workers</h3></div>
           <button id="workers-reload" class="secondary small">Reload</button></div>
           <ul id="workers-list" class="item-list" data-testid="workers-list"></ul></div>
+        <div class="panel"><div class="panel-heading"><div><p class="eyebrow">SANDBOXED WORK</p><h3>Evidence</h3></div>
+          <button id="evidence-reload" class="secondary small" data-testid="evidence-reload">Reload</button></div>
+          <p class="muted">Screenshots, logs, diffs and test reports from isolated workers. Page text and logs are untrusted content.</p>
+          <ul id="evidence-list" class="item-list" data-testid="evidence-list"></ul>
+          <div id="evidence-detail" hidden data-testid="evidence-detail">
+            <h4 id="evidence-title"></h4>
+            <p><span id="evidence-verified" class="pill" data-testid="evidence-verified"></span></p>
+            <ul id="evidence-files" class="item-list" data-testid="evidence-files"></ul>
+            <img id="evidence-shot" class="shot" alt="Browser screenshot" hidden data-testid="evidence-shot">
+          </div></div>
       </section>
 
       <section data-screen="audit" hidden>

@@ -253,8 +253,12 @@ async function openTask(taskId) {
     setText("#task-detail-title", task.goal);
     setText("#task-detail-status", task.status);
     $("#task-cancel").hidden = ["succeeded", "failed", "cancelled", "expired"].includes(task.status);
-    listOf("#task-steps", plan.steps || [], (s) => row(`${s.id}: ${s.tool_name}`, s.description,
-      `${s.permission_tier || ""} ${s.status || ""}`.trim()), "No plan steps yet.");
+    listOf("#task-steps", plan.steps || [], (s) => {
+      const evidenceId = runtime[s.id]?.result?.evidence_id;
+      return row(`${s.id}: ${s.tool_name}`, s.description, `${s.permission_tier || ""} ${s.status || ""}`.trim(),
+        evidenceId ? [button("Evidence", () => { location.hash = "#workers"; openEvidence(evidenceId).catch(() => {}); },
+          "secondary small", "step-evidence")] : []);
+    }, "No plan steps yet.");
     listOf("#task-events", events.items, (e) => row(e.event_type, new Date(e.created_at).toLocaleTimeString(), `#${e.sequence}`));
   };
   await render();
@@ -302,8 +306,31 @@ async function loadWorkers() {
     ...data.leased.map((w) => ({ title: w.worker_id, detail: `${w.tasks} active task(s) · lease until ${w.lease_expires_at}`, pill: w.lease_active ? "lease active" : "lease expired" }))];
   if (data.emergency_stop) items.push({ title: "Emergency stop", detail: "Workers are refused new claims and heartbeats.", pill: "STOPPED" });
   listOf("#workers-list", items, (w) => row(w.title, w.detail, w.pill));
+  await loadEvidence();
 }
 $("#workers-reload").addEventListener("click", guard("#workers-list", loadWorkers));
+async function loadEvidence() {
+  const { items } = await api("/v1/evidence?limit=30");
+  listOf("#evidence-list", items, (e) => row(e.summary || e.kind || e.id,
+    `${new Date(e.created_at * 1000).toLocaleString()} · ${e.files} file(s) · ${e.id}`, e.kind,
+    [button("Open", () => openEvidence(e.id).catch(() => {}), "secondary small", "evidence-open")]), "No evidence yet.");
+}
+async function openEvidence(id) {
+  const manifest = await api(`/v1/evidence/${encodeURIComponent(id)}`);
+  $("#evidence-detail").hidden = false;
+  setText("#evidence-title", manifest.metadata.summary || manifest.metadata.kind || manifest.id);
+  setText("#evidence-verified", manifest.verified ? "VERIFIED — hashes match" : "NOT VERIFIED — modified after sealing");
+  $("#evidence-verified").classList.toggle("danger", !manifest.verified);
+  const url = (name) => `/v1/evidence/${encodeURIComponent(id)}/files/${name.split("/").map(encodeURIComponent).join("/")}`;
+  listOf("#evidence-files", manifest.files, (f) => h("li", { class: "item" },
+    h("div", {}, h("a", { href: url(f.name), target: "_blank", rel: "noopener noreferrer" }, f.name),
+      h("small", {}, `${f.size} bytes · sha256 ${f.sha256.slice(0, 16)}…`))), "No files.");
+  const shot = $("#evidence-shot");
+  const hasShot = manifest.files.some((f) => f.name === "screenshot.png");
+  shot.hidden = !hasShot;
+  if (hasShot) shot.src = url("screenshot.png"); else shot.removeAttribute("src");
+}
+$("#evidence-reload").addEventListener("click", guard("#evidence-list", loadEvidence));
 async function loadAudit() {
   const type = $("#audit-type").value.trim();
   const { items } = await api(`/v1/audit/events?limit=50${type ? `&event_type=${encodeURIComponent(type)}` : ""}`);

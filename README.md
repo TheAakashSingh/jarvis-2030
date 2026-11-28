@@ -48,7 +48,7 @@ Python 3.12 is recommended; CI covers 3.11 and 3.12, a live PostgreSQL migration
 - **Emergency stop:** authenticated `GET/POST/DELETE /v1/emergency-stop` controls a persisted local stop marker; it blocks non-observe capability execution.
 - **Audit log:** local append-only, hash-chained task and tool events; integrity can be checked with `GET /v1/audit/verify`.
 - **Memory:** SQLite local mode by default; optional SQLAlchemy PostgreSQL backend selected with `JARVIS_DATABASE_URL`.
-- **OpenHands / Browser Use:** vendored worker sources; runtime adapters are not enabled.
+- **Workers:** with `JARVIS_SANDBOX_ENABLED=true` and the images from `scripts/build-workers.sh`, JARVIS can run tests in a disposable no-network container (`code.run`), apply the reviewed diff (`code.apply_diff`), commit and push `jarvis/*` branches, and read or submit allowlisted web pages through an isolated browser behind an allowlisting proxy. Every step needs an exact approval and leaves sealed evidence ([ADR 0009](docs/adr/0009-sandboxed-workers.md)). Path-confined `filesystem.list/read` are always available. OpenHands and Browser Use agent loops are not wired.
 - **Voice:** push-to-talk and optional wake-word capture from the dashboard, energy VAD endpointing, streaming faster-whisper transcription with partials, Piper spoken replies with barge-in, and a visible mic indicator. Audio stays in memory only and is discarded when the utterance ends ([ADR 0008](docs/adr/0008-voice-pipeline-and-privacy.md)).
 - **Ollama:** optional local model runtime; runtime availability must be checked on the host.
 
@@ -74,6 +74,7 @@ Python 3.12 is recommended; CI covers 3.11 and 3.12, a live PostgreSQL migration
 - `POST /v1/tasks/{id}/steps/{step}/approve|reject` and `POST /v1/tasks/{id}/requeue` — admin only.
 - `POST /v1/conversations`, `GET /v1/conversations/{id}`, `POST .../messages` (labelled context), `GET .../context` (inspect), `DELETE .../messages` (clear), `POST .../chat/stream` (SSE chat).
 - `GET /v1/models/health` — local model provider reachability.
+- `GET /v1/evidence`, `GET /v1/evidence/{id}` (re-verifies hashes), `GET /v1/evidence/{id}/files/{name}` (served inert), `GET /v1/sandbox/status`.
 - `POST /v1/policy/evaluate` — evaluate a permission proposal.
 - `POST /v1/models/ollama/generate` — local Ollama generation.
 - `POST /v1/voice/transcribe` — bounded 16 kHz mono PCM WAV transcription.

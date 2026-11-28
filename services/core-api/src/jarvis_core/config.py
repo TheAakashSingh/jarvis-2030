@@ -65,6 +65,25 @@ class Settings(BaseSettings):
     worker_retry_base_seconds: float = 1.0
     planner: str = "rule-based"  # "rule-based" or "ollama"
 
+    # Sandboxed workers (Docker). Off by default; browser tools also need allowed domains and
+    # git push needs allowed remote names, so each capability is opt-in and fails closed.
+    sandbox_enabled: bool = False
+    sandbox_dir: str = "./data/sandbox"
+    evidence_dir: str = "./data/evidence"
+    code_worker_image: str = "jarvis-code-worker:local"
+    browser_worker_image: str = "jarvis-browser-worker:local"
+    sandbox_timeout_seconds: int = 120
+    sandbox_memory_mb: int = 1024
+    sandbox_cpus: float = 1.0
+    sandbox_pids: int = 512
+    sandbox_max_disk_mb: int = 200
+    sandbox_max_copy_mb: int = 100
+    browser_allowed_domains: str = ""  # comma list: example.com, *.example.org
+    browser_allow_http: bool = False
+    git_push_remotes: str = ""  # comma list of remote names that git.push may use
+    git_author_name: str = "JARVIS 2030"
+    git_author_email: str = "jarvis@localhost"
+
     database_url: str | None = None
     memory_db_path: str = "./data/jarvis.db"
     task_db_path: str = "./data/tasks.db"
@@ -140,6 +159,17 @@ class Settings(BaseSettings):
         ):
             if number < 1:
                 raise ValueError(f"{name} must be positive")
+        for name, amount in (
+            ("JARVIS_SANDBOX_TIMEOUT_SECONDS", self.sandbox_timeout_seconds),
+            ("JARVIS_SANDBOX_MEMORY_MB", self.sandbox_memory_mb),
+            ("JARVIS_SANDBOX_PIDS", self.sandbox_pids),
+            ("JARVIS_SANDBOX_MAX_DISK_MB", self.sandbox_max_disk_mb),
+            ("JARVIS_SANDBOX_MAX_COPY_MB", self.sandbox_max_copy_mb),
+        ):
+            if amount < 1:
+                raise ValueError(f"{name} must be positive")
+        if self.sandbox_cpus <= 0:
+            raise ValueError("JARVIS_SANDBOX_CPUS must be positive")
         if self.planner not in {"rule-based", "ollama"}:
             raise ValueError("JARVIS_PLANNER must be 'rule-based' or 'ollama'")
         if not PRINCIPAL_PATTERN.fullmatch(self.worker_id):
