@@ -92,3 +92,91 @@ class OllamaProvider:
             data = response.json()
         return ModelResponse(provider="ollama", model=selected_model,
                              text=str(data.get("response", "")), done=bool(data.get("done", True)))
+
+
+class GeminiProvider:
+    """Google Gemini (Generative Language API) adapter.
+
+    The API key travels in the `x-goog-api-key` header, never in the URL, so it cannot end up in
+    access logs or exception text. NOTE: prompts and chat context leave this machine for Google;
+    use Ollama when data must stay local.
+    """
+
+    BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+
+    def __init__(self, api_key: str, model: str = "gemini-2.5-flash",
+                 timeout_seconds: float = 90.0, base_url: str | None = None,
+                 transport: httpx.AsyncBaseTransport | None = None) -> None:
+        if not api_key:
+            raise ValueError("A Gemini API key is required")
+        self._api_key = api_key
+        self.model = model
+        self.timeout_seconds = timeout_seconds
+        self.base_url = (base_url or self.BASE_URL).rstrip("/")
+        self._transport = transport
+
+    def _client(self, timeout: float | None = None) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            timeout=timeout or self.timeout_seconds, transport=self._transport,
+            headers={"x-goog-api-key": self._api_key})
+
+    def _payload(self, request: ModelRequest) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "contents": [{"role": "user", "parts": [{"text": request.prompt}]}],
+            "generationConfig": {"temperature": request.temperature},
+        }
+        if request.system:
+            payload["systemInstruction"] = {"parts": [{"text": request.system}]}
+        return payload
+
+    @staticmethod
+    def _text(data: dict[str, Any]) -> str:
+        parts: list[str] = []
+        for candidate in data.get("candidates", [])[:1]:
+            for part in candidate.get("content", {}).get("parts", []):
+                if isinstance(part.get("text"), str):
+                    parts.append(part["text"])
+        return "".join(parts)
+
+    def _url(self, request: ModelRequest, action: str) -> str:
+        return f"{self.base_url}/models/{request.model or self.model}:{action}"
+
+    async def generate(self, request: ModelRequest) -> ModelResponse:
+        async with self._client() as client:
+            response = await client.post(self._url(request, "generateContent"),
+                                         json=self._payload(request))
+            response.raise_for_status()
+            data = response.json()
+        return ModelResponse(provider="gemini", model=request.model or self.model,
+                             text=self._text(data))
+
+    async def stream(self, request: ModelRequest) -> AsyncIterator[str]:
+        async with self._client() as client:
+            async with client.stream(
+                "POST", self._url(request, "streamGenerateContent") + "?alt=sse",
+                json=self._payload(request),
+            ) as response:
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    try:
+                        chunk = self._text(json.loads(line[5:].strip()))
+                    except ValueError:
+                        continue
+                    if chunk:
+                        yield chunk
+
+    async def health(self) -> dict[str, object]:
+        try:
+            async with self._client(5.0) as client:
+                response = await client.get(f"{self.base_url}/models/{self.model}")
+            if response.status_code in (400, 401, 403):
+                return {"provider": "gemini", "reachable": True, "model": self.model,
+                        "model_installed": False, "error": "api key rejected"}
+            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            return {"provider": "gemini", "reachable": False, "model": self.model,
+                    "model_installed": False, "error": type(exc).__name__}
+        return {"provider": "gemini", "reachable": True, "model": self.model,
+                "model_installed": True}

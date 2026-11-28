@@ -66,7 +66,12 @@ from jarvis_core.orchestration import (
     TaskOrchestrator,
 )
 from jarvis_core.planning import describe_plan, validate_plan
-from jarvis_core.providers import ModelProvider, ModelRequest, OllamaProvider
+from jarvis_core.providers import (
+    GeminiProvider,
+    ModelProvider,
+    ModelRequest,
+    OllamaProvider,
+)
 from jarvis_core.registry_factory import build_registry
 from jarvis_core.remote_api import RemoteServer, build_remote_app
 from jarvis_core.remote_workers import RemoteDispatcher, WorkerRegistry
@@ -217,8 +222,10 @@ tool_registry = build_registry(
     settings, memory_store, audit_log, approval_store, desktop=desktop_controller
 )
 conversation_store = ConversationStore(settings.conversation_db_path)
-chat_provider: ModelProvider = OllamaProvider(
-    base_url=settings.ollama_base_url, model=settings.ollama_model
+chat_provider: ModelProvider = (
+    GeminiProvider(settings.gemini_api_key or "", settings.gemini_model)
+    if settings.model_provider == "gemini"
+    else OllamaProvider(base_url=settings.ollama_base_url, model=settings.ollama_model)
 )
 playback = PlaybackCoordinator()
 voice_sessions = VoiceSessionManager(
@@ -731,7 +738,9 @@ async def effective_settings() -> dict[str, object]:
         "environment": settings.env,
         "planner": settings.planner,
         "embedded_worker": settings.local_worker_enabled,
-        "model": settings.ollama_model,
+        "model": settings.gemini_model
+        if settings.model_provider == "gemini" else settings.ollama_model,
+        "model_provider": settings.model_provider,
         "rate_limit": {
             "requests": settings.rate_limit_requests,
             "window_seconds": settings.rate_limit_window_seconds,

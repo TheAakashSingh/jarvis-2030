@@ -4,6 +4,16 @@ A hybrid, local-first, cloud-assisted and distributed personal AI platform. JARV
 
 > **Status:** Audited control-plane foundation with mandatory authenticated API access, authenticated one-time approvals, registry-enforced approval consumption for sensitive capability tiers, and a persisted local emergency stop. Only read-only capabilities are registered in production today; sensitive execution is covered by registry tests, not enabled tools. Worker dispatch, desktop control, distributed execution and production hardening remain incomplete. This is not a finished autonomous agent or AGI system.
 
+## Quick start (Gemini or local Ollama)
+
+```bash
+scripts/setup.sh      # venv, deps, .env with fresh tokens; asks for your Gemini API key (hidden)
+scripts/start.sh      # http://127.0.0.1:8000, sign in with JARVIS_ADMIN_TOKEN from .env
+```
+
+With `JARVIS_MODEL_PROVIDER=gemini` chat prompts and context are sent to Google; leave it on
+`ollama` to stay fully local. Never commit `.env`.
+
 ## Locked product architecture
 
 Complete eight-phase scope; hybrid local + cloud + remote-worker infrastructure; desktop and web interfaces; safe allowlisted actions may run automatically while sensitive actions require scoped human approval. See [Final Architecture](docs/FINAL_ARCHITECTURE.md).
