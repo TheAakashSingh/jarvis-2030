@@ -13,6 +13,7 @@ def action_payload(target: str = "workspace/project-a") -> dict[str, object]:
         "tier": int(PermissionTier.MODIFY),
         "target": target,
         "rationale": "Apply an explicitly reviewed patch",
+        "arguments": {"file": "README.md"},
     }
 
 
@@ -51,7 +52,7 @@ def test_approval_issue_requires_auth_and_persists_exact_action(tmp_path, monkey
         f"/v1/approvals/{record['id']}/consume",
         headers=headers,
         json={"action": action_payload()},
-    ).status_code == 404
+    ).status_code == 405
 
 def test_approval_action_schema_is_strict():
     action = ActionProposal(**action_payload())
