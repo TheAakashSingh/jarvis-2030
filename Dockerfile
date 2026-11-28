@@ -6,7 +6,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     JARVIS_MEMORY_DB_PATH=/data/jarvis.db \
     JARVIS_TASK_DB_PATH=/data/tasks.db \
     JARVIS_APPROVAL_DB_PATH=/data/approvals.db \
-    JARVIS_AUDIT_DB_PATH=/data/audit.db
+    JARVIS_AUDIT_DB_PATH=/data/audit.db \
+    JARVIS_EMERGENCY_STOP_PATH=/data/EMERGENCY_STOP
 
 WORKDIR /app
 COPY pyproject.toml README.md alembic.ini ./
