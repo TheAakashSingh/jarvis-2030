@@ -70,3 +70,9 @@ def test_agent_catalog_marks_unwired_workers_disabled() -> None:
     agents = {item["id"]: item for item in result.json()["agents"]}
     assert agents["langgraph"]["status"] == "integrated"
     assert agents["openhands"]["status"] == "source-vendored-worker-disabled"
+
+
+def test_local_web_dashboard_is_served_when_present() -> None:
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "JARVIS 2030" in response.text

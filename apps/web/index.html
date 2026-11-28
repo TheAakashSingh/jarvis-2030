@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>JARVIS 2030 — Local Control Center</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <p class="eyebrow">PERSONAL AI CONTROL PLANE</p>
+      <h1>JARVIS <span>2030</span></h1>
+    </div>
+    <div class="status"><span id="health-dot" class="dot"></span><span id="health-label">Checking core…</span></div>
+  </header>
+  <main>
+    <section class="hero">
+      <div>
+        <p class="eyebrow">LOCAL-FIRST · HYBRID-READY</p>
+        <h2>Your command center.</h2>
+        <p class="muted">Create and inspect tasks, review registered capabilities, and manage local memory. Task submission is planning-only until worker dispatch is enabled.</p>
+      </div>
+      <button id="refresh" class="secondary">Refresh status</button>
+    </section>
+    <section class="metrics" aria-label="System status">
+      <article class="metric"><span>Core API</span><strong id="api-status">—</strong></article>
+      <article class="metric"><span>Execution mode</span><strong id="execution-mode">—</strong></article>
+      <article class="metric"><span>Registered tools</span><strong id="tool-count">—</strong></article>
+      <article class="metric"><span>Stored tasks</span><strong id="task-count">—</strong></article>
+    </section>
+    <div class="columns">
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">TASK INTAKE</p><h3>New task</h3></div></div>
+        <form id="task-form">
+          <label for="task-goal">What should JARVIS plan?</label>
+          <textarea id="task-goal" maxlength="4000" required placeholder="Example: Review the latest application logs and summarize errors."></textarea>
+          <label for="task-constraints">Constraints <span class="muted">(optional, comma-separated)</span></label>
+          <input id="task-constraints" placeholder="read-only, no external changes">
+          <button type="submit">Submit for planning</button>
+          <p id="task-message" class="message" role="status"></p>
+        </form>
+      </section>
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">CAPABILITY REGISTRY</p><h3>Available tools</h3></div></div>
+        <ul id="tools-list" class="item-list"><li class="muted">Loading tools…</li></ul>
+      </section>
+    </div>
+    <section class="panel">
+      <div class="panel-heading"><div><p class="eyebrow">TASK LIFECYCLE</p><h3>Recent tasks</h3></div><button id="refresh-tasks" class="secondary small">Reload</button></div>
+      <div id="tasks-list" class="item-list"><p class="muted">Loading tasks…</p></div>
+    </section>
+    <section class="panel">
+      <div class="panel-heading"><div><p class="eyebrow">MEMORY</p><h3>Local memory</h3></div></div>
+      <form id="memory-form" class="memory-form">
+        <label for="memory-content">Save a memory</label>
+        <input id="memory-content" maxlength="10000" required placeholder="A useful fact or preference to retain">
+        <button type="submit">Save memory</button>
+      </form>
+      <form id="memory-search-form" class="search-form">
+        <label for="memory-query">Search memory</label>
+        <input id="memory-query" maxlength="200" placeholder="Search stored text">
+        <button type="submit" class="secondary">Search</button>
+      </form>
+      <div id="memory-results" class="item-list"><p class="muted">Search local memory to view records.</p></div>
+    </section>
+    <footer><span>JARVIS Core owns policy and execution.</span><span>Local interface · Do not expose without authentication.</span></footer>
+  </main>
+</body>
+</html>

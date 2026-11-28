@@ -5,6 +5,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from jarvis_core.agents import agent_catalog
@@ -243,3 +244,8 @@ async def search_memory(
 ) -> dict[str, object]:
     items = memory_store.search(q, limit)
     return {"items": items, "count": len(items)}
+
+
+web_directory = Path.cwd() / "apps" / "web"
+if web_directory.is_dir():
+    app.mount("/", StaticFiles(directory=str(web_directory), html=True), name="web")

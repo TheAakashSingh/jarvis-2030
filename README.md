@@ -27,6 +27,7 @@ Python 3.12 is recommended; CI covers 3.11 and 3.12.
 ## Architecture
 
 - **JARVIS Core API:** control plane, policy evaluator, capability registry, durable task lifecycle, memory and audit.
+- **Web interface:** local dashboard for task intake, status, registered tools and memory search/creation. It is served by the API when `apps/web` is present.
 - **LangGraph:** stateful workflow engine; every tool call returns through JARVIS policy.
 - **MCP:** standard protocol adapter exposing only JARVIS-registered capabilities.
 - **Approval store:** internal, one-time, expiry-bound approval records tied to a canonical action digest. It is not exposed as an unauthenticated approval endpoint.
@@ -53,6 +54,8 @@ Python 3.12 is recommended; CI covers 3.11 and 3.12.
 - `POST /v1/models/ollama/generate` — local Ollama generation.
 - `POST /v1/voice/transcribe` — bounded 16 kHz mono PCM WAV transcription; install `.[voice]` to enable faster-whisper.
 - `POST /v1/memory` and `GET /v1/memory` — local memory.
+
+Open `http://127.0.0.1:8000/` for the local web dashboard after starting the API.
 
 Run the MCP stdio adapter separately with `jarvis-mcp`. Optional local model: `ollama serve`, then `ollama pull qwen2.5:3b`.
 
