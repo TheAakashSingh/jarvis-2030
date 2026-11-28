@@ -17,39 +17,48 @@ A hybrid, local-first, cloud-assisted and distributed personal AI platform. JARV
 ```text
 apps/                  # Desktop UI, dashboard and client apps
 services/
-  core-api/            # FastAPI control plane
+  core-api/            # FastAPI control plane, Ollama adapter and local memory
   model-router/        # Provider selection and policy
   orchestrator/        # Task planning and agent lifecycle
-  memory/              # Memory contracts
-  execution/            # Tool policy and execution boundaries
+  memory/              # Memory contracts and storage plan
+  execution/           # Tool policy and execution boundaries
 agents/                # Specialized agent adapters
 integrations/           # MCP, GitHub, browser, voice and desktop
 infrastructure/        # Docker, database and observability
 security/              # Permission tiers, policy and threat model
 evaluations/            # Capability and regression evaluations
-docs/                   # Architecture, roadmap and ADRs
-tests/                  # Cross-service tests
+docs/                   # Architecture, roadmap, runbook and ADRs
+tests/                  # API, policy and memory tests
 ```
 
 ## Quick start
-Requirements: Python 3.11+ (3.12 recommended), Docker Engine with Compose plugin (optional).
+Requirements: Python 3.11+ (3.12 recommended).
 
-```bash
-cp .env.example .env
-docker compose up --build
-```
-
-Core API: http://localhost:8000  
-OpenAPI: http://localhost:8000/docs  
-Health: http://localhost:8000/health
-
-Local development:
 ```bash
 python -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
+cp .env.example .env
 uvicorn jarvis_core.main:app --reload --app-dir services/core-api/src
 ```
+
+API: http://127.0.0.1:8000  
+OpenAPI: http://127.0.0.1:8000/docs  
+Health: http://127.0.0.1:8000/health
+
+Optional local model:
+```bash
+ollama serve
+ollama pull qwen2.5:3b
+```
+Then call `POST /v1/models/ollama/generate`. Local memory is stored in `./data/jarvis.db`.
+
+Docker:
+```bash
+cp .env.example .env
+docker compose up --build
+```
+The Compose API is bound to host loopback and stores its SQLite database in a named volume. For Docker-to-host Ollama access, Ollama must listen on an address reachable from the Docker bridge; do not expose its port to untrusted networks. Running the API directly on the host is simpler for local-only Ollama setups.
 
 ## Safety model
 - T0 Observe: allowlisted read-only inspection.
@@ -58,21 +67,20 @@ uvicorn jarvis_core.main:app --reload --app-dir services/core-api/src
 - T3 Privileged: service configuration, SSH and non-production deployment; approval-gated.
 - T4 Critical: production release, destructive data, financial actions and privilege changes; explicit per-action human approval.
 
-The initial API exposes no arbitrary shell endpoint. Never run as root or expose directly to the public internet. See [Security](docs/SECURITY.md).
+The initial API exposes no arbitrary shell endpoint. Its policy evaluator is not yet a complete authorization system. Never run as root or expose directly to the public internet. See [Security](docs/SECURITY.md).
 
 ## Integrations under evaluation
-
 | Project | Potential capability | Posture |
 |---|---|---|
 | [EricTechPro/Jarvis](https://github.com/EricTechPro/jarvis) | Tauri desktop, screen interaction, notes context | Audit code and AGPL-3.0 obligations before reuse |
 | [OpenHands SDK](https://github.com/OpenHands/software-agent-sdk) | Software engineering agents | Isolated adapter / separate environment |
-| [LangGraph](https://github.com/langchain-ai/langgraph) | Stateful orchestration | Candidate behind JARVIS-owned contracts |
+| [LangGraph](https://github.com/langchain-ai/langgraph) | Stateful orchestration | Optional planning adapter; JARVIS retains contracts |
 | [Browser Use](https://github.com/browser-use/browser-use) | Browser automation | Sandboxed browser worker |
 | [OpenVoiceOS](https://github.com/OpenVoiceOS/OpenVoiceOS) | Voice ecosystem | Evaluate components |
 | [openWakeWord](https://github.com/dscripka/openWakeWord) | Wake-word detection | Candidate local perception component |
 | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) | Speech-to-text | Candidate local STT component |
-| [Ollama](https://github.com/ollama/ollama) | Local model inference | Local model runtime adapter |
-| [Model Context Protocol](https://github.com/modelcontextprotocol) | Tool/context interoperability | Preferred integration standard where suitable |
+| [Ollama](https://github.com/ollama/ollama) | Local model inference | Basic provider adapter implemented |
+| [Model Context Protocol](https://github.com/modelcontextprotocol) | Tool/context interoperability | Planned integration boundary |
 
 Do not copy third-party code until license, provenance, security, compatibility and maintenance are reviewed. See [Integration policy](docs/INTEGRATIONS.md).
 
@@ -83,7 +91,7 @@ ruff check .
 pytest
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [Architecture](docs/ARCHITECTURE.md), [Roadmap](docs/ROADMAP.md) and [ADRs](docs/adr/).
+See [Runbook](docs/RUNBOOK.md), [Architecture](docs/ARCHITECTURE.md), [Roadmap](docs/ROADMAP.md), [Integration status](docs/INTEGRATION_STATUS.md) and [Contributing](CONTRIBUTING.md).
 
 ## Current limitations
-This foundation does not yet implement autonomous computer control, production-grade multi-agent execution, long-term memory retrieval, wake-word voice interaction, cloud credentials or AGI. Those capabilities must be added behind tested interfaces and explicit permission policies.
+The current release includes task acceptance (not durable task execution), basic Ollama generation, local SQLite memory with text search, a policy evaluator and an optional planning-only LangGraph graph. It does not yet include production authentication, encrypted memory, semantic retrieval, autonomous computer control, MCP dispatch, OpenHands/Browser Use workers, wake-word voice interaction, distributed agents or AGI. These require separate implementation and validation.

@@ -1,12 +1,22 @@
-from fastapi import FastAPI
+from typing import Annotated
 
+import httpx
+from fastapi import FastAPI, HTTPException, Query
+
+from jarvis_core.config import settings
+from jarvis_core.memory import MemoryCreate, SQLiteMemoryStore
+from jarvis_core.orchestration import TaskOrchestrator
+from jarvis_core.providers import ModelRequest, OllamaProvider
 from jarvis_core.schemas import TaskRecord, TaskRequest
+from jarvis_core.security import ActionProposal, evaluate_action
 
 app = FastAPI(
     title="JARVIS 2030 Core API",
-    version="0.1.0",
-    description="Initial control-plane API. Tool execution is intentionally not exposed yet.",
+    version="0.3.0",
+    description="Local-first control plane. Autonomous tool execution is not enabled.",
 )
+orchestrator = TaskOrchestrator()
+memory_store = SQLiteMemoryStore(settings.memory_db_path)
 
 
 @app.get("/health", tags=["system"])
@@ -21,5 +31,38 @@ async def system_info() -> dict[str, str]:
 
 @app.post("/v1/tasks", response_model=TaskRecord, status_code=202, tags=["tasks"])
 async def submit_task(request: TaskRequest) -> TaskRecord:
-    """Accept a goal without executing it. Persistent orchestration comes later."""
-    return TaskRecord(goal=request.goal)
+    return orchestrator.accept(TaskRecord(goal=request.goal))
+
+
+@app.post("/v1/policy/evaluate", tags=["security"])
+async def policy_evaluate(action: ActionProposal) -> dict[str, object]:
+    return evaluate_action(action).model_dump()
+
+
+@app.post("/v1/models/ollama/generate", tags=["models"])
+async def ollama_generate(request: ModelRequest) -> dict[str, str | bool]:
+    provider = OllamaProvider(
+        base_url=settings.ollama_base_url,
+        model=settings.ollama_model,
+    )
+    try:
+        response = await provider.generate(request)
+    except httpx.TimeoutException as exc:
+        raise HTTPException(status_code=504, detail="Local model request timed out") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=503, detail="Local model provider is unavailable") from exc
+    return response.model_dump()
+
+
+@app.post("/v1/memory", status_code=201, tags=["memory"])
+async def create_memory(record: MemoryCreate) -> dict[str, object]:
+    return memory_store.add(record)
+
+
+@app.get("/v1/memory", tags=["memory"])
+async def search_memory(
+    q: Annotated[str, Query(max_length=200)] = "",
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> dict[str, object]:
+    items = memory_store.search(q, limit)
+    return {"items": items, "count": len(items)}

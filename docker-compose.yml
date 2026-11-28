@@ -4,8 +4,15 @@ services:
     container_name: jarvis-core-api
     env_file:
       - .env
+    environment:
+      JARVIS_MEMORY_DB_PATH: /data/jarvis.db
+      JARVIS_OLLAMA_BASE_URL: http://host.docker.internal:11434
     ports:
       - "127.0.0.1:8000:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - jarvis_data:/data
     read_only: true
     tmpfs:
       - /tmp
@@ -14,3 +21,6 @@ services:
     cap_drop:
       - ALL
     restart: unless-stopped
+
+volumes:
+  jarvis_data:

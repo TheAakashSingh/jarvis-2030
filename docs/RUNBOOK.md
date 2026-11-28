@@ -1,0 +1,43 @@
+# Local Development Runbook
+
+## Prerequisites
+- Python 3.11+ (3.12 recommended).
+- Optional Docker Engine + Compose plugin.
+- Optional Ollama installed on the host with a model pulled (default: `qwen2.5:3b`).
+
+## Run locally
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+cp .env.example .env
+uvicorn jarvis_core.main:app --reload --app-dir services/core-api/src
+```
+
+OpenAPI docs: http://127.0.0.1:8000/docs
+
+## Optional local model
+```bash
+ollama serve
+ollama pull qwen2.5:3b
+```
+Then call `POST /v1/models/ollama/generate` with JSON such as:
+```json
+{"prompt":"Explain the purpose of JARVIS 2030"}
+```
+
+## Optional LangGraph planning adapter
+```bash
+pip install -e ".[orchestration]"
+```
+The graph is planning-only. It does not call tools.
+
+## Tests
+```bash
+pip install -e ".[dev]"
+ruff check .
+pytest
+```
+
+## Data and privacy
+SQLite data is stored at `JARVIS_MEMORY_DB_PATH` (default `./data/jarvis.db`). This MVP does not encrypt the database at rest or provide user authentication. Keep the API bound to loopback and do not store credentials or highly sensitive data. Back up the database before upgrades.

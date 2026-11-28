@@ -1,3 +1,5 @@
 # Model Router
 
-Planned provider-neutral interface for local and cloud inference. Responsibilities: capability-aware routing, privacy classification, cost/latency budgets, fallback policy and provider health. Never log prompts or secrets by default. Implementation is deferred until task contracts and data classifications are stable.
+Current: a minimal Ollama provider adapter is implemented in `jarvis_core.providers`. The API reads the base URL and default model from environment configuration.
+
+Planned: provider capability registry, privacy classification, complexity-aware routing, cost/latency budgets, health checks, fallbacks and cloud provider adapters. Never log prompts or secrets by default. Cloud routing must be opt-in under explicit data policy.

@@ -1,0 +1,28 @@
+{
+  "agent_id": "system-observer",
+  "version": "0.1.0",
+  "capabilities": [
+    {
+      "id": "system.health",
+      "description": "Read allowlisted host health metrics",
+      "permission_tier": "T0",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "cpu_percent": {"type": "number"},
+          "memory_percent": {"type": "number"},
+          "disk_percent": {"type": "number"}
+        },
+        "required": ["cpu_percent", "memory_percent", "disk_percent"]
+      }
+    }
+  ],
+  "execution_location": "local",
+  "supports_cancellation": true,
+  "health_endpoint": "/health"
+}

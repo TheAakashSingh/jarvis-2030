@@ -17,13 +17,13 @@ def test_system_reports_execution_disabled() -> None:
     assert response.json()["execution"] == "disabled"
 
 
-def test_task_is_accepted_without_execution() -> None:
+def test_task_is_accepted_for_planning_without_execution() -> None:
     response = client.post("/v1/tasks", json={"goal": "Inspect system health"})
     assert response.status_code == 202
     body = response.json()
     assert body["goal"] == "Inspect system health"
-    assert body["status"] == "accepted"
-    assert body["note"] == "Accepted for planning; no tools have been executed."
+    assert body["status"] == "planning"
+    assert "Execution remains disabled" in body["note"]
 
 
 def test_empty_goal_is_rejected() -> None:
