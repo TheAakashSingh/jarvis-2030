@@ -85,6 +85,17 @@ class WorkerFailureRequest(BaseModel):
     error_code: str = Field(min_length=1, max_length=80)
 
 
+class PlanPreviewRequest(BaseModel):
+    goal: str = Field(min_length=1, max_length=4000)
+    constraints: list[str] = Field(default_factory=list, max_length=30)
+
+
+class StepDecisionRequest(BaseModel):
+    """Optional operator note recorded with an approve/reject decision."""
+
+    reason: str | None = Field(default=None, min_length=1, max_length=300)
+
+
 class EmergencyStopRequest(BaseModel):
     """Optional operator justification recorded in the audit trail."""
 

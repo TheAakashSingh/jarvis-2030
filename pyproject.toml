@@ -69,6 +69,6 @@ branch = true
 
 [tool.coverage.report]
 # Floor enforced by scripts/verify.sh; raise it as coverage improves, never lower it.
-fail_under = 84
+fail_under = 86
 show_missing = true
 skip_covered = true

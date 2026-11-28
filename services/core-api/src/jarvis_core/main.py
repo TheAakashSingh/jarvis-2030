@@ -1,3 +1,5 @@
+import asyncio
+import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -7,6 +9,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
@@ -21,13 +24,22 @@ from jarvis_core.config import settings
 from jarvis_core.langgraph_adapter import build_supervisor_graph
 from jarvis_core.limits import RequestBodyLimitMiddleware
 from jarvis_core.memory import MemoryCreate, build_memory_store
-from jarvis_core.orchestration import IdempotencyConflict, TaskOrchestrator
+from jarvis_core.orchestration import (
+    USER_PLANNER,
+    IdempotencyConflict,
+    TaskOrchestrator,
+)
+from jarvis_core.planning import describe_plan, validate_plan
 from jarvis_core.providers import ModelRequest, OllamaProvider
+from jarvis_core.runtime import build_planner, build_worker
 from jarvis_core.schemas import (
     EmergencyStopRequest,
+    PlanPreviewRequest,
+    StepDecisionRequest,
     SupervisorExecutionRequest,
     TaskRecord,
     TaskRequest,
+    TaskStatus,
     ToolInvokeRequest,
     WorkerClaimRequest,
     WorkerFailureRequest,
@@ -35,6 +47,7 @@ from jarvis_core.schemas import (
 )
 from jarvis_core.security import ActionProposal, PermissionTier, evaluate_action
 from jarvis_core.system_tools import system_health
+from jarvis_core.taskstate import InvalidTransition, is_terminal
 from jarvis_core.voice import InvalidAudio, VoiceDependencyMissing, VoiceTranscriber
 
 Principal = Annotated[str, Depends(require_api_token)]
@@ -46,7 +59,12 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     """Refuse to serve without credentials: authentication is never optional."""
     if not settings.api_token:
         raise RuntimeError("JARVIS_API_TOKEN is required; refusing to start unauthenticated")
-    yield
+    if settings.local_worker_enabled:
+        local_worker.start()
+    try:
+        yield
+    finally:
+        local_worker.stop()
 
 
 app = FastAPI(
@@ -86,6 +104,8 @@ tool_registry = build_core_registry(
     approval_store,
     emergency_stop_path=settings.emergency_stop_path,
 )
+planner = build_planner(settings, tool_registry)
+local_worker = build_worker(settings, orchestrator, tool_registry)
 
 
 @app.get("/health", tags=["system"])
@@ -171,6 +191,15 @@ async def list_agents() -> dict[str, object]:
 
 @app.post("/v1/tasks", response_model=TaskRecord, status_code=202, tags=["tasks"])
 async def submit_task(request: TaskRequest, principal: Principal) -> TaskRecord:
+    supplied_plan = None
+    if request.plan is not None:
+        supplied_plan = request.plan.model_copy(update={"planner": USER_PLANNER})
+        problems = validate_plan(supplied_plan, tool_registry, request.max_steps)
+        if problems or not supplied_plan.steps:
+            raise HTTPException(
+                status_code=422,
+                detail={"plan_problems": problems or ["The plan has no steps"]},
+            )
     try:
         return orchestrator.accept(
             TaskRecord(
@@ -180,8 +209,10 @@ async def submit_task(request: TaskRequest, principal: Principal) -> TaskRecord:
                 deadline_at=request.deadline_at,
                 max_runtime_seconds=request.max_runtime_seconds,
                 max_steps=request.max_steps,
+                max_recoveries=request.max_recoveries,
             ),
             actor=principal,
+            plan=supplied_plan,
         )
     except IdempotencyConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -205,6 +236,11 @@ async def worker_heartbeat(
     request: WorkerTaskRequest,
     principal: AdminPrincipal,
 ) -> TaskRecord:
+    if tool_registry.emergency_stopped:
+        raise HTTPException(
+            status_code=409,
+            detail="Emergency stop active: stop work and let the lease expire",
+        )
     try:
         return orchestrator.heartbeat(
             task_id, request.worker_id, request.lease_seconds, actor=principal
@@ -253,8 +289,9 @@ async def worker_fail(
 @app.get("/v1/tasks", tags=["tasks"])
 async def list_tasks(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    status: TaskStatus | None = None,
 ) -> dict[str, object]:
-    tasks = orchestrator.list(limit)
+    tasks = orchestrator.list(limit, status)
     return {"items": tasks, "count": len(tasks)}
 
 
@@ -264,6 +301,145 @@ async def get_task(task_id: UUID) -> TaskRecord:
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
     return task
+
+
+def _require_task(task_id: UUID) -> TaskRecord:
+    task = orchestrator.get(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return task
+
+
+@app.post("/v1/plans/preview", tags=["tasks"])
+async def preview_plan(request: PlanPreviewRequest) -> dict[str, object]:
+    """Plan without creating a task or executing anything."""
+    plan = await run_in_threadpool(planner.plan, request.goal, request.constraints)
+    return describe_plan(plan, tool_registry)
+
+
+@app.get("/v1/tasks/{task_id}/plan", tags=["tasks"])
+async def get_task_plan(task_id: UUID) -> dict[str, object]:
+    task = _require_task(task_id)
+    plan = orchestrator.get_plan(task_id)
+    return {
+        "task_id": str(task.id),
+        "status": task.status,
+        "plan": describe_plan(plan, tool_registry) if plan else None,
+        "steps": orchestrator.steps(task_id),
+        "result": orchestrator.result(task_id),
+    }
+
+
+@app.get("/v1/tasks/{task_id}/events", tags=["tasks"])
+async def get_task_events(
+    task_id: UUID,
+    after: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+) -> dict[str, object]:
+    _require_task(task_id)
+    events = orchestrator.events(task_id, after, limit)
+    return {"items": events, "count": len(events)}
+
+
+@app.get("/v1/tasks/{task_id}/stream", tags=["tasks"])
+async def stream_task_events(
+    task_id: UUID, request: Request, after: Annotated[int, Query(ge=0)] = 0
+) -> StreamingResponse:
+    """Server-sent events with live task progress; ends when the task is terminal."""
+    _require_task(task_id)
+
+    async def generate() -> AsyncIterator[str]:
+        cursor = after
+        idle_ticks = 0
+        while idle_ticks < 600 and not await request.is_disconnected():
+            events = await run_in_threadpool(orchestrator.events, task_id, cursor, 100)
+            for event in events:
+                cursor = int(event["sequence"])  # type: ignore[call-overload]
+                yield f"id: {cursor}\nevent: task\ndata: {json.dumps(event)}\n\n"
+            task = await run_in_threadpool(orchestrator.get, task_id)
+            if task is None or (not events and is_terminal(task.status)):
+                yield "event: end\ndata: {}\n\n"
+                return
+            idle_ticks = 0 if events else idle_ticks + 1
+            await asyncio.sleep(0.5)
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+
+
+def _pending_action(task: TaskRecord) -> tuple[str, ActionProposal]:
+    if task.status != TaskStatus.AWAITING_APPROVAL or not task.pending_step:
+        raise HTTPException(status_code=409, detail="Task is not waiting for approval")
+    plan = orchestrator.get_plan(task.id)
+    candidates = plan.steps if plan else []
+    step = next((item for item in candidates if item.id == task.pending_step), None)
+    spec = tool_registry.spec(step.tool_name) if step else None
+    if step is None or spec is None:
+        raise HTTPException(status_code=409, detail="Pending step is no longer executable")
+    return step.id, ActionProposal(
+        tool_name=step.tool_name, tier=spec.tier, target=step.target,
+        rationale=step.rationale, arguments=step.arguments,
+    )
+
+
+@app.get("/v1/tasks/{task_id}/pending-approval", tags=["tasks"])
+async def get_pending_approval(task_id: UUID) -> dict[str, object]:
+    """Exactly what an approval would authorise; nothing else can be approved."""
+    step_id, action = _pending_action(_require_task(task_id))
+    return {"task_id": str(task_id), "step_id": step_id, "action": action.model_dump(mode="json")}
+
+
+@app.post("/v1/tasks/{task_id}/steps/{step_id}/approve", tags=["tasks"])
+async def approve_task_step(
+    task_id: UUID, step_id: str, principal: AdminPrincipal,
+    decision: StepDecisionRequest | None = None,
+) -> dict[str, object]:
+    """Admin approves the exact stored action of the pending step (one time, expiring)."""
+    task = _require_task(task_id)
+    pending_step, action = _pending_action(task)
+    if pending_step != step_id:
+        raise HTTPException(status_code=409, detail="Task is waiting on a different step")
+    record = approval_store.issue(action, approved_by=principal, ttl_seconds=900)
+    audit_log.append(
+        "approval.issued", principal, str(record.id),
+        {
+            "action_digest": record.action_digest, "task_id": str(task_id), "step_id": step_id,
+            "reason": decision.reason if decision else None,
+            "expires_at": record.expires_at.isoformat(),
+        },
+    )
+    try:
+        updated = orchestrator.approve_step(task_id, step_id, record.id, principal)
+    except (PermissionError, KeyError, InvalidTransition) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"task": updated, "approval_id": str(record.id)}
+
+
+@app.post("/v1/tasks/{task_id}/steps/{step_id}/reject", tags=["tasks"])
+async def reject_task_step(
+    task_id: UUID, step_id: str, principal: AdminPrincipal,
+    decision: StepDecisionRequest | None = None,
+) -> TaskRecord:
+    _require_task(task_id)
+    try:
+        return orchestrator.reject_step(
+            task_id, step_id, principal, decision.reason if decision else None
+        )
+    except (PermissionError, KeyError, InvalidTransition) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/v1/tasks/{task_id}/requeue", tags=["tasks"])
+async def requeue_task(task_id: UUID, principal: AdminPrincipal) -> TaskRecord:
+    """Operator decision on a dead-lettered task: run it again with a fresh budget."""
+    _require_task(task_id)
+    try:
+        return orchestrator.requeue(task_id, principal)
+    except InvalidTransition as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.post("/v1/tasks/{task_id}/cancel", response_model=TaskRecord, tags=["tasks"])

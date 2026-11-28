@@ -26,6 +26,9 @@ EXPECTED_ADMIN_ROUTES = {
     ("POST", "/v1/worker/{task_id}/heartbeat"),
     ("POST", "/v1/worker/{task_id}/complete"),
     ("POST", "/v1/worker/{task_id}/fail"),
+    ("POST", "/v1/tasks/{task_id}/steps/{step_id}/approve"),
+    ("POST", "/v1/tasks/{task_id}/steps/{step_id}/reject"),
+    ("POST", "/v1/tasks/{task_id}/requeue"),
 }
 
 
