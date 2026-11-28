@@ -252,13 +252,16 @@ class TaskOrchestrator:
                 raise PermissionError("Worker does not own an active task lease")
             started = datetime.fromisoformat(row["started_at"])
             deadline = datetime.fromisoformat(row["deadline_at"]) if row["deadline_at"] else None
-            expired = (
+            lease_expired = datetime.fromisoformat(row["lease_expires_at"]) <= now
+            if lease_expired:
+                connection.rollback()
+                raise PermissionError("Worker lease has expired")
+            budget_exceeded = (
                 (deadline is not None and deadline <= now)
                 or (now - started).total_seconds() >= row["max_runtime_seconds"]
-                or datetime.fromisoformat(row["lease_expires_at"]) <= now
                 or row["steps_completed"] + 1 > row["max_steps"]
             )
-            if expired:
+            if budget_exceeded:
                 reason = "Task deadline, runtime or step budget exceeded."
                 connection.execute(
                     (
