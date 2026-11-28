@@ -64,7 +64,12 @@ def test_sensitive_tool_requires_exact_one_time_approval(tmp_path):
         rationale="Apply reviewed patch",
     )
     with pytest.raises(PermissionError):
-        registry.invoke("workspace.write", {"file": "README.md"}, target=action.target, rationale=action.rationale)
+        registry.invoke(
+            "workspace.write",
+            {"file": "README.md"},
+            target=action.target,
+            rationale=action.rationale,
+        )
     record = approvals.issue(action, approved_by="test-operator")
     with pytest.raises(PermissionError):
         registry.invoke(
