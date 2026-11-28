@@ -2,6 +2,8 @@
 
 Updated: 2026-11-28
 
+**Upstream provenance:** No upstream application source code has been cloned, vendored or merged. Only JARVIS-authored foundation code and dependency references exist at this stage. See [UPSTREAM_ADOPTION_PLAN.md](UPSTREAM_ADOPTION_PLAN.md) for selected projects, licenses, boundaries and adoption sequence.
+
 | Component | Status | Notes |
 |---|---|---|
 | FastAPI control plane | Implemented (foundation) | Health, system, task acceptance and policy evaluation |

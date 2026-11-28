@@ -66,7 +66,7 @@ Permission tiers: T0 Observe, T1 Operate, T2 Modify, T3 Privileged, T4 Critical.
 | [Ollama](https://github.com/ollama/ollama) | Local inference | Basic adapter implemented |
 | [MCP](https://github.com/modelcontextprotocol) | Tool interoperability | Planned |
 
-Do not vendor third-party source until license, provenance, security and compatibility are reviewed. See [Integration policy](docs/INTEGRATIONS.md) and [License decision](docs/LICENSE_DECISION.md).
+**Provenance:** no upstream application source has been cloned or merged yet. The projects are selected integration candidates, not operational features. See [Upstream Adoption Plan](docs/UPSTREAM_ADOPTION_PLAN.md), [Integration policy](docs/INTEGRATIONS.md) and [License decision](docs/LICENSE_DECISION.md).
 
 ## Development
 ```bash
