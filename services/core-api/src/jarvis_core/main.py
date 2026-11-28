@@ -1,13 +1,14 @@
+import hmac
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Annotated
 from uuid import UUID
-import hmac
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from starlette.responses import JSONResponse
 
 from jarvis_core.agents import agent_catalog
 from jarvis_core.approval_api import _principal
@@ -70,8 +71,9 @@ async def authenticate_api_requests(request: Request, call_next):
         if scheme.lower() != "bearer" or not supplied or not hmac.compare_digest(
             supplied, settings.api_token
         ):
-            return __import__("starlette.responses", fromlist=["JSONResponse"]).JSONResponse(
-                {"detail": "Bearer authentication required"}, status_code=401,
+            return JSONResponse(
+                {"detail": "Bearer authentication required"},
+                status_code=401,
                 headers={"WWW-Authenticate": "Bearer"},
             )
         request.state.principal = "api-token"
