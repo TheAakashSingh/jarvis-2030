@@ -2,32 +2,13 @@
 
 A hybrid, local-first, cloud-assisted and distributed personal AI platform. JARVIS owns orchestration, identity, permissions, memory lifecycle, tool registry and verification. External projects are isolated capability providers—not independent supervisors.
 
-> **Status:** Integrated control-plane foundation. LangGraph executes policy-gated workflows and the MCP SDK exposes the same registered read-only tools. OpenHands, Browser Use and voice source are vendored but their runtime workers are not yet enabled. This is not a finished autonomous agent or AGI system.
+> **Status:** Durable control-plane foundation. LangGraph executes policy-gated workflows, MCP exposes the same registry, and SQLite persists task intake and cancellation. OpenHands, Browser Use and voice source are vendored but runtime workers remain disabled. This is not a finished autonomous agent or AGI system.
 
-## Clone the complete workspace
+## Clone and install
 
 ```bash
 git clone https://github.com/TheAakashSingh/jarvis-2030.git
 cd jarvis-2030
-```
-
-All selected upstream source snapshots are vendored under `upstream/`. See [Vendored upstreams](VENDORED_UPSTREAMS.md) for exact revisions and licences. EricTechPro/Jarvis is AGPL-3.0 and remains isolated pending licence review.
-
-## Architecture
-
-- **JARVIS Core API:** control plane, policy evaluator, capability registry, memory and model routing.
-- **LangGraph:** stateful supervisor workflow engine; tool execution is delegated back to the JARVIS registry.
-- **MCP:** standard protocol adapter exposing only the JARVIS-approved tool registry.
-- **OpenHands:** planned isolated coding worker; no host shell or secrets are exposed.
-- **Browser Use:** planned dedicated browser worker; authenticated writes remain approval-gated.
-- **Voice:** openWakeWord + faster-whisper source is present; audio runtime and TTS are not enabled.
-- **Ollama:** optional local model runtime; not a source repository.
-
-## Quick start
-
-Python 3.12 recommended (3.11 supported).
-
-```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
@@ -37,43 +18,39 @@ pytest
 uvicorn jarvis_core.main:app --reload --app-dir services/core-api/src
 ```
 
-API: http://127.0.0.1:8000 · OpenAPI: http://127.0.0.1:8000/docs
+Python 3.12 is recommended; CI covers 3.11 and 3.12.
 
-Optional MCP stdio server (in another terminal):
-```bash
-jarvis-mcp
-```
+## Architecture
 
-Optional local model:
-```bash
-ollama serve
-ollama pull qwen2.5:3b
-```
+- **JARVIS Core API:** control plane, policy evaluator, capability registry, durable task lifecycle and memory.
+- **LangGraph:** stateful workflow engine; every tool call returns through JARVIS policy.
+- **MCP:** standard protocol adapter exposing only JARVIS-registered capabilities.
+- **OpenHands:** vendored coding-worker source; isolated Agent Server adapter is not enabled.
+- **Browser Use:** vendored browser-worker source; dedicated profile and domain/approval policy are not enabled.
+- **Voice:** openWakeWord and faster-whisper source; audio runtime and TTS are not enabled.
+- **Ollama:** optional local model runtime; runtime availability must be checked on the host.
 
 ## API
 
 - `GET /health` — liveness.
 - `GET /v1/system` — runtime stage.
-- `GET /v1/agents` — truthful agent/adapter readiness.
+- `GET /v1/agents` — truthful adapter readiness.
 - `GET /v1/tools` — registered tool schemas.
-- `POST /v1/tools/{tool_name}/invoke` — invoke a registered tool through policy.
-- `POST /v1/supervisor/execute` — run one explicitly selected tool through LangGraph and JARVIS policy.
-- `POST /v1/tasks` — accepts a goal for planning; does not dispatch coding/browser workers.
+- `POST /v1/tools/{tool_name}/invoke` — policy-gated capability invocation.
+- `POST /v1/supervisor/execute` — one explicit tool through LangGraph and JARVIS policy.
+- `POST /v1/tasks` — durable planning intake; does not dispatch workers.
+- `GET /v1/tasks` and `GET /v1/tasks/{id}` — list and retrieve persisted tasks.
+- `POST /v1/tasks/{id}/cancel` — cancel an undispatched task.
 - `POST /v1/policy/evaluate` — evaluate a permission proposal.
 - `POST /v1/models/ollama/generate` — local Ollama generation.
 - `POST /v1/memory` and `GET /v1/memory` — local SQLite memory.
 
-Example supervisor request:
-```bash
-curl -X POST http://127.0.0.1:8000/v1/supervisor/execute \
-  -H 'Content-Type: application/json' \
-  -d '{"tool_name":"system.health","arguments":{}}'
-```
+Run the MCP stdio adapter separately with `jarvis-mcp`. Optional local model: `ollama serve`, then `ollama pull qwen2.5:3b`.
 
-## Safety boundaries
+## Safety and deployment
 
-Only `system.health` and bounded `memory.search` are registered initially. No arbitrary shell, filesystem writes, browser actions, code execution or production deployment tool is exposed. The API binds to localhost by default; do not expose it publicly without authentication, authorization, TLS and audit hardening. The current policy is an initial local gate, not a production security system.
+Only `system.health` and bounded `memory.search` are registered initially. There is no arbitrary shell, filesystem write, browser action, coding execution or deployment capability. The API binds to localhost by default. Do not expose it publicly without authentication, authorization, TLS, rate limiting, secret management, audit hardening and a threat-model review.
 
-## Integration status
+SQLite task persistence is a local single-node MVP, not a distributed queue. Task cancellation currently applies before worker dispatch because worker dispatch is intentionally disabled. The task API does not imply autonomous execution.
 
-See [Integration Status](docs/INTEGRATION_STATUS.md), [Architecture](docs/ARCHITECTURE.md), [Security](docs/SECURITY.md), [Threat Model](docs/THREAT_MODEL.md) and [Roadmap](docs/ROADMAP.md).
+See [Integration Status](docs/INTEGRATION_STATUS.md), [Security](docs/SECURITY.md), [Threat Model](docs/THREAT_MODEL.md), [Upstream Adoption Plan](docs/UPSTREAM_ADOPTION_PLAN.md) and [Roadmap](docs/ROADMAP.md).

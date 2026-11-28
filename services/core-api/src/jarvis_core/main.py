@@ -1,4 +1,5 @@
 from typing import Annotated
+from uuid import UUID
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query
@@ -21,10 +22,13 @@ from jarvis_core.system_tools import system_health
 
 app = FastAPI(
     title="JARVIS 2030 Core API",
-    version="0.5.0",
-    description="JARVIS control plane with policy-gated read-only capabilities and MCP adapters.",
+    version="0.6.0",
+    description=(
+        "JARVIS control plane with durable task intake and policy-gated "
+        "read-only capabilities."
+    ),
 )
-orchestrator = TaskOrchestrator()
+orchestrator = TaskOrchestrator(settings.task_db_path)
 memory_store = SQLiteMemoryStore(settings.memory_db_path)
 tool_registry = build_core_registry(memory_store)
 
@@ -38,7 +42,7 @@ async def health() -> dict[str, str]:
 async def system_info() -> dict[str, str]:
     return {
         "name": "JARVIS 2030",
-        "stage": "integrated-control-plane",
+        "stage": "durable-control-plane",
         "execution": "policy_gated_read_only_tools",
     }
 
@@ -50,7 +54,33 @@ async def list_agents() -> dict[str, object]:
 
 @app.post("/v1/tasks", response_model=TaskRecord, status_code=202, tags=["tasks"])
 async def submit_task(request: TaskRequest) -> TaskRecord:
-    return orchestrator.accept(TaskRecord(goal=request.goal))
+    return orchestrator.accept(
+        TaskRecord(goal=request.goal, constraints=request.constraints)
+    )
+
+
+@app.get("/v1/tasks", tags=["tasks"])
+async def list_tasks(
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> dict[str, object]:
+    tasks = orchestrator.list(limit)
+    return {"items": tasks, "count": len(tasks)}
+
+
+@app.get("/v1/tasks/{task_id}", response_model=TaskRecord, tags=["tasks"])
+async def get_task(task_id: UUID) -> TaskRecord:
+    task = orchestrator.get(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return task
+
+
+@app.post("/v1/tasks/{task_id}/cancel", response_model=TaskRecord, tags=["tasks"])
+async def cancel_task(task_id: UUID) -> TaskRecord:
+    task = orchestrator.cancel(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return task
 
 
 @app.post("/v1/policy/evaluate", tags=["security"])
@@ -65,12 +95,14 @@ async def list_tools() -> dict[str, object]:
 
 @app.get("/v1/tools/system.health", tags=["tools"])
 async def read_system_health() -> dict[str, object]:
-    decision = evaluate_action(ActionProposal(
-        tool_name="system.health",
-        tier=PermissionTier.OBSERVE,
-        target="current-runtime",
-        rationale="Read-only system health snapshot",
-    ))
+    decision = evaluate_action(
+        ActionProposal(
+            tool_name="system.health",
+            tier=PermissionTier.OBSERVE,
+            target="current-runtime",
+            rationale="Read-only system health snapshot",
+        )
+    )
     if not decision.allowed:
         raise HTTPException(status_code=403, detail=decision.reason)
     return system_health()
@@ -92,10 +124,9 @@ async def invoke_tool(tool_name: str, request: ToolInvokeRequest) -> dict[str, o
 async def supervisor_execute(request: SupervisorExecutionRequest) -> dict[str, object]:
     try:
         graph = build_supervisor_graph(tool_registry)
-        result = graph.invoke({
-            "tool_name": request.tool_name,
-            "arguments": request.arguments,
-        })
+        result = graph.invoke(
+            {"tool_name": request.tool_name, "arguments": request.arguments}
+        )
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return result

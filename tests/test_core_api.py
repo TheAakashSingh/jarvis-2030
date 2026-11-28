@@ -17,13 +17,27 @@ def test_system_reports_policy_gated_execution_mode() -> None:
     assert response.json()["execution"] == "policy_gated_read_only_tools"
 
 
-def test_task_is_accepted_for_planning_without_execution() -> None:
-    response = client.post("/v1/tasks", json={"goal": "Inspect system health"})
+def test_task_is_persisted_for_planning_without_execution() -> None:
+    response = client.post(
+        "/v1/tasks",
+        json={"goal": "Inspect system health", "constraints": ["read-only"]},
+    )
     assert response.status_code == 202
     body = response.json()
     assert body["goal"] == "Inspect system health"
+    assert body["constraints"] == ["read-only"]
     assert body["status"] == "planning"
-    assert "Execution remains disabled" in body["note"]
+    assert "worker dispatch remains disabled" in body["note"]
+    task_id = body["id"]
+    assert client.get(f"/v1/tasks/{task_id}").json()["id"] == task_id
+    assert client.get("/v1/tasks").json()["count"] >= 1
+
+
+def test_task_cancellation_endpoint() -> None:
+    accepted = client.post("/v1/tasks", json={"goal": "Cancel task"}).json()
+    cancelled = client.post(f"/v1/tasks/{accepted['id']}/cancel")
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "cancelled"
 
 
 def test_empty_goal_is_rejected() -> None:

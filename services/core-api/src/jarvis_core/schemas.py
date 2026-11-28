@@ -24,8 +24,10 @@ class TaskRequest(BaseModel):
 class TaskRecord(BaseModel):
     id: UUID = Field(default_factory=uuid4)
     goal: str
+    constraints: list[str] = Field(default_factory=list)
     status: TaskStatus = TaskStatus.ACCEPTED
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     note: str = "Accepted for planning; no tools have been executed."
 
 

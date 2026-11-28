@@ -30,7 +30,10 @@ def agent_catalog() -> list[dict[str, Any]]:
             "name": "OpenHands SDK",
             "status": "source-vendored-worker-disabled",
             "capabilities": ["coding-agent"],
-            "reason": "Isolated workspace, Agent Server authentication and approval adapter pending.",
+            "reason": (
+                "Isolated workspace, Agent Server authentication and approval "
+                "adapter pending."
+            ),
         },
         {
             "id": "browser-use",
@@ -44,13 +47,19 @@ def agent_catalog() -> list[dict[str, Any]]:
             "name": "openWakeWord + faster-whisper",
             "status": "source-vendored-runtime-disabled",
             "capabilities": ["wake-word", "speech-to-text"],
-            "reason": "Audio device lifecycle, model download, push-to-talk and privacy controls pending.",
+            "reason": (
+                "Audio device lifecycle, model download, push-to-talk and "
+                "privacy controls pending."
+            ),
         },
         {
             "id": "erictechpro-jarvis",
             "name": "EricTechPro Jarvis",
             "status": "isolated-reference-only",
             "capabilities": ["desktop-ux-reference"],
-            "reason": "AGPL-3.0 component remains isolated pending licence and product-boundary review.",
+            "reason": (
+                "AGPL-3.0 component remains isolated pending licence and "
+                "product-boundary review."
+            ),
         },
     ]
