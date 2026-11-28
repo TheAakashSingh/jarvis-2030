@@ -62,6 +62,7 @@ def test_sensitive_tool_requires_exact_one_time_approval(tmp_path):
         tier=PermissionTier.MODIFY,
         target="workspace/project-a",
         rationale="Apply reviewed patch",
+        arguments={"file": "README.md"},
     )
     with pytest.raises(PermissionError):
         registry.invoke(
@@ -77,6 +78,14 @@ def test_sensitive_tool_requires_exact_one_time_approval(tmp_path):
             {"file": "README.md"},
             approval_id=record.id,
             target="workspace/other",
+            rationale=action.rationale,
+        )
+    with pytest.raises(PermissionError):
+        registry.invoke(
+            "workspace.write",
+            {"file": "another.txt"},
+            approval_id=record.id,
+            target=action.target,
             rationale=action.rationale,
         )
     result = registry.invoke(
