@@ -2,7 +2,6 @@
 import hmac
 import os
 from typing import Annotated
-from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -22,10 +21,6 @@ _audit = AuditLog(settings.audit_db_path)
 class ApprovalIssueRequest(BaseModel):
     action: ActionProposal
     ttl_seconds: int = Field(default=300, ge=1, le=3600)
-
-
-class ApprovalConsumeRequest(BaseModel):
-    action: ActionProposal
 
 
 def _principal(
@@ -62,28 +57,3 @@ def issue_approval(
     )
     return record.model_dump(mode="json")
 
-
-@router.post("/{approval_id}/consume")
-def consume_approval(
-    approval_id: UUID,
-    request: ApprovalConsumeRequest,
-    principal: str = Depends(_principal),
-) -> dict[str, object]:
-    consumed = _store.consume(approval_id, request.action)
-    _audit.append(
-        "approval.consumed" if consumed else "approval.consume_denied",
-        principal,
-        str(approval_id),
-        {"action_digest": _store.digest(request.action)},
-    )
-    if not consumed:
-        raise HTTPException(
-            status_code=409,
-            detail="Approval is invalid, expired, mismatched, or already consumed",
-        )
-    record = _store.get(approval_id)
-    return {
-        "consumed": True,
-        "approval_id": str(approval_id),
-        "approved_by": record.approved_by if record else principal,
-    }
