@@ -41,6 +41,13 @@ class TaskRecord(BaseModel):
 
 class ToolInvokeRequest(BaseModel):
     arguments: dict[str, object] = Field(default_factory=dict)
+    approval_id: UUID | None = None
+    target: str = Field(default="jarvis-local-runtime", min_length=1, max_length=500)
+    rationale: str = Field(
+        default="Invocation requested through the JARVIS capability registry",
+        min_length=1,
+        max_length=1000,
+    )
 
 
 class SupervisorExecutionRequest(BaseModel):
