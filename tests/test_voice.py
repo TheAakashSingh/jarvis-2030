@@ -1,8 +1,13 @@
+import io
 import wave
 
 import pytest
+from fastapi.testclient import TestClient
 
+from jarvis_core import main
 from jarvis_core.voice import InvalidAudio, VoiceTranscriber, validate_wav
+
+
 
 
 class FakeSegment:
@@ -68,12 +73,6 @@ def test_validate_wav_rejects_non_wav_payload(tmp_path):
 
 
 def test_voice_transcription_endpoint_accepts_wav(monkeypatch, tmp_path):
-    import io
-    from fastapi.testclient import TestClient
-
-    from jarvis_core import main
-    from jarvis_core.voice import VoiceTranscriber
-
     audio_buffer = io.BytesIO()
     with wave.open(audio_buffer, "wb") as audio:
         audio.setnchannels(1)
@@ -94,8 +93,6 @@ def test_voice_transcription_endpoint_accepts_wav(monkeypatch, tmp_path):
 
 
 def test_voice_transcription_endpoint_rejects_wrong_content_type():
-    from fastapi.testclient import TestClient
-
     from jarvis_core.main import app
 
     response = TestClient(app).post(
