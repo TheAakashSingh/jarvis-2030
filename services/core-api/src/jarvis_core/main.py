@@ -10,7 +10,7 @@ from jarvis_core.capabilities import build_core_registry
 from jarvis_core.config import settings
 from jarvis_core.langgraph_adapter import build_supervisor_graph
 from jarvis_core.memory import MemoryCreate, SQLiteMemoryStore
-from jarvis_core.orchestration import TaskOrchestrator
+from jarvis_core.orchestration import IdempotencyConflict, TaskOrchestrator
 from jarvis_core.providers import ModelRequest, OllamaProvider
 from jarvis_core.schemas import (
     SupervisorExecutionRequest,
@@ -61,9 +61,19 @@ async def list_agents() -> dict[str, object]:
 
 @app.post("/v1/tasks", response_model=TaskRecord, status_code=202, tags=["tasks"])
 async def submit_task(request: TaskRequest) -> TaskRecord:
-    return orchestrator.accept(
-        TaskRecord(goal=request.goal, constraints=request.constraints)
-    )
+    try:
+        return orchestrator.accept(
+            TaskRecord(
+                goal=request.goal,
+                constraints=request.constraints,
+                idempotency_key=request.idempotency_key,
+                deadline_at=request.deadline_at,
+                max_runtime_seconds=request.max_runtime_seconds,
+                max_steps=request.max_steps,
+            )
+        )
+    except IdempotencyConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.get("/v1/tasks", tags=["tasks"])

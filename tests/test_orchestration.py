@@ -1,6 +1,8 @@
-from uuid import uuid4
+from datetime import UTC, datetime, timedelta
 
-from jarvis_core.orchestration import TaskOrchestrator
+import pytest
+
+from jarvis_core.orchestration import IdempotencyConflict, TaskOrchestrator
 from jarvis_core.schemas import TaskRecord, TaskStatus
 
 
@@ -49,3 +51,45 @@ def test_terminal_task_cannot_be_reopened_by_cancel(tmp_path):
 
     result = orchestrator.cancel(task.id)
     assert result.status == TaskStatus.SUCCEEDED
+
+
+def test_idempotency_key_returns_existing_task(tmp_path):
+    orchestrator = TaskOrchestrator(str(tmp_path / "tasks.db"))
+    request = TaskRecord(goal="Prepare a release", idempotency_key="release-2026-001")
+    first = orchestrator.accept(request)
+    second = orchestrator.accept(
+        TaskRecord(goal="Prepare a release", idempotency_key="release-2026-001")
+    )
+
+    assert first.id == second.id
+    assert len(orchestrator.list()) == 1
+
+
+def test_idempotency_key_rejects_different_payload(tmp_path):
+    orchestrator = TaskOrchestrator(str(tmp_path / "tasks.db"))
+    orchestrator.accept(
+        TaskRecord(goal="Prepare release", idempotency_key="release-2026-002")
+    )
+
+    with pytest.raises(IdempotencyConflict):
+        orchestrator.accept(
+            TaskRecord(goal="Delete production", idempotency_key="release-2026-002")
+        )
+
+
+def test_task_execution_budgets_and_deadline_persist(tmp_path):
+    orchestrator = TaskOrchestrator(str(tmp_path / "tasks.db"))
+    deadline = datetime.now(UTC) + timedelta(hours=2)
+    accepted = orchestrator.accept(
+        TaskRecord(
+            goal="Run bounded task",
+            deadline_at=deadline,
+            max_runtime_seconds=900,
+            max_steps=40,
+        )
+    )
+    loaded = orchestrator.get(accepted.id)
+
+    assert loaded.deadline_at == deadline
+    assert loaded.max_runtime_seconds == 900
+    assert loaded.max_steps == 40

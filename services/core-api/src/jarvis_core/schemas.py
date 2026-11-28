@@ -19,6 +19,10 @@ class TaskStatus(StrEnum):
 class TaskRequest(BaseModel):
     goal: str = Field(min_length=1, max_length=4000)
     constraints: list[str] = Field(default_factory=list, max_length=30)
+    idempotency_key: str | None = Field(default=None, min_length=8, max_length=128)
+    deadline_at: datetime | None = None
+    max_runtime_seconds: int = Field(default=300, ge=1, le=86400)
+    max_steps: int = Field(default=20, ge=1, le=1000)
 
 
 class TaskRecord(BaseModel):
@@ -29,6 +33,10 @@ class TaskRecord(BaseModel):
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     note: str = "Accepted for planning; no tools have been executed."
+    idempotency_key: str | None = None
+    deadline_at: datetime | None = None
+    max_runtime_seconds: int = 300
+    max_steps: int = 20
 
 
 class ToolInvokeRequest(BaseModel):
