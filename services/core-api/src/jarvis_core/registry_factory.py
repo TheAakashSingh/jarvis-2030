@@ -6,6 +6,7 @@ from typing import Any
 from jarvis_core.approvals import ApprovalStore
 from jarvis_core.audit import AuditLog
 from jarvis_core.capabilities import ToolRegistry, build_core_registry
+from jarvis_core.chrome_tabs import install_chrome_tabs
 from jarvis_core.config import Settings
 from jarvis_core.desktop import DesktopController, install_desktop_tools
 from jarvis_core.worker_tools import install_worker_tools
@@ -46,5 +47,7 @@ def build_registry(
         extensions=[
             lambda registry: install_worker_tools(registry, settings, workspace),
             lambda registry: install_desktop_tools(registry, desktop) if desktop else None,
+            lambda registry: install_chrome_tabs(registry, settings.chrome_devtools_url)
+            if settings.chrome_devtools_url else None,
         ],
     )

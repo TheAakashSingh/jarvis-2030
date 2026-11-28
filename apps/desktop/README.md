@@ -25,4 +25,4 @@ a port other than 8000, edit `remote.urls` in `src-tauri/capabilities/default.js
 
 `rustc --test src-tauri/src/policy.rs` (also run by `tests/test_desktop_shell_policy.py`)
 covers origin validation and the same-origin navigation veto. The notification bridge and tray
-indicator hook live in `apps/web/desktop-bridge.js` and are covered by the Playwright tests.
+indicator hook live in `apps/desktop` bridge and are covered by the Playwright tests.

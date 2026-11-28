@@ -70,13 +70,13 @@ in the blueprint have passing tests.
 | 7.4 | Encryption at rest for sensitive records | Done (field-level, SQLite) | `MemoryCipher` | `test_sensitive_records_are_encrypted_*`; no key rotation, no PostgreSQL support |
 | 5.7 | Semantic retrieval behind a flag with evaluation gate | Partial | `semantic.py` | `test_hashing_embedder_*`, `test_semantic_endpoint_is_gated`; hashing embedder only, pgvector not integrated |
 | 7.8 | Schema migrations match models | Done | `migrations/versions/0002_*` | `tests/test_migrations.py` |
-| 5.8 | Push-to-talk capture, VAD endpointing, streaming STT with partials | Done | `voice_session.py`, `vad.py`, `voice.py`, `apps/web/voice.js`, `pcm-worklet.js` | `test_vad.py`, `test_voice_session.py`, `test_voice_api.py`, `tests/e2e/test_voice_ui.py` |
+| 5.8 | Push-to-talk capture, VAD endpointing, streaming STT with partials | Done | `voice_session.py`, `vad.py`, `voice.py`, `apps/desktop` voice UI (web UI removed) | `test_vad.py`, `test_voice_session.py`, `test_voice_api.py`, (e2e UI test removed) |
 | 5.8 | Wake word, hands-free mode, nothing buffered before the wake word | Done (openWakeWord `hey_jarvis`) | `wakeword.py`, `voice_session.py` | `test_voice_session.py`, `test_voice_real.py::test_wake_word_*`, e2e hands-free |
 | 5.8 | TTS with selectable engine, sentence streaming, barge-in, emergency-stop abort | Done (Piper) | `tts.py`, `main.py` | `test_voice_api.py`, e2e speak/interrupt |
 | 5.8 | Privacy: audio in memory only, mic indicator, caps, no retention setting | Done | ADR 0008 | `test_voice_session.py`, e2e indicator test |
 | 5.8 | Real-model accuracy and latency | Done (software) | `scripts/voice_bench.py` | `test_voice_real.py` (needs `JARVIS_TEST_PIPER_VOICE`); real microphone/loudspeaker hardware is a manual check (External) |
 | 5.8 | Custom wake phrase training, diarization, noise-robust far-field | Missing | n/a | Pre-trained `hey_jarvis` only |
-| 5.9 | Dashboard screens: chat, tasks, approvals, tools, memory, workers, audit, settings, emergency stop | Done | `apps/web/*`, `/v1/audit/events`, `/v1/workers`, `/v1/settings` | `tests/e2e/test_dashboard.py`, `test_web_session.py` |
+| 5.9 | Dashboard screens: chat, tasks, approvals, tools, memory, workers, audit, settings, emergency stop | Done | Web dashboard removed; desktop app is the UI; `/v1/audit/events`, `/v1/workers`, `/v1/settings` | `test_web_session.py` (API only) |
 | 5.9 | HttpOnly session with CSRF, CSP, no token in page storage | Done | `sessions.py`, `auth.py`, `webheaders.py`, ADR 0007 | `test_web_session.py`, e2e login/CSRF tests |
 | 5.9 | Playwright end-to-end tests (login, task, approval, cancel, memory delete) | Done (system Chrome) | `tests/e2e/` | Needs Playwright + Chrome/Chromium; skipped otherwise |
 | 5.9 | Shared session store, SSO, multi-user roles | Missing | n/a | In-process sessions, two roles only |

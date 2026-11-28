@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     workspace: str = "/workspace"
     # Chat model backend: "ollama" (local, default) or "gemini" (prompts go to Google).
     model_provider: str = "ollama"
+    # Loopback DevTools endpoint of a Chrome started with --remote-debugging-port (optional).
+    chrome_devtools_url: str | None = None
     gemini_api_key: str | None = None
     gemini_model: str = "gemini-2.5-flash"
     ollama_base_url: str = "http://127.0.0.1:11434"
