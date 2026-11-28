@@ -333,6 +333,22 @@ class TaskOrchestrator:
             ).fetchone()
         return self._to_record(row) if row else None
 
+    def count_by_status(self) -> dict[str, int]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT status, COUNT(*) AS n FROM tasks GROUP BY status").fetchall()
+        return {row["status"]: row["n"] for row in rows}
+
+    def oldest_queued_age_seconds(self) -> float:
+        """Age of the oldest task that is waiting for a worker (0 when the queue is empty)."""
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT MIN(created_at) AS oldest FROM tasks WHERE status IN (?, ?)",
+                (TaskStatus.PLANNING.value, TaskStatus.READY.value)).fetchone()
+        if row is None or row["oldest"] is None:
+            return 0.0
+        return max(0.0, (datetime.now(UTC) - datetime.fromisoformat(row["oldest"])).total_seconds())
+
     def list(self, limit: int = 50, status: TaskStatus | None = None) -> list[TaskRecord]:
         with self._connect() as connection:
             if status is None:
@@ -349,12 +365,16 @@ class TaskOrchestrator:
     # ------------------------------------------------------------------ claiming
 
     def claim_next(
-        self, worker_id: str, lease_seconds: int = 30, actor: str = SYSTEM_ACTOR
+        self, worker_id: str, lease_seconds: int = 30, actor: str = SYSTEM_ACTOR,
+        *, region: str | None = None, route_regions: bool = False,
     ) -> TaskRecord | None:
         """Atomically claim one queued/ready task or reclaim an expired worker lease.
 
         Reclaiming counts as a recovery; a task that keeps losing its worker is moved to
         REQUIRES_ATTENTION (dead-letter) instead of being retried forever.
+
+        With `route_regions` (remote workers), a task carrying `region:<name>` constraints is
+        offered only to workers in one of those regions; unconstrained tasks go anywhere.
         """
         if not worker_id or len(worker_id) > 128:
             raise ValueError("worker_id must contain 1 to 128 characters")
@@ -378,6 +398,13 @@ class TaskOrchestrator:
                 ),
             ).fetchall()
             for row in rows:
+                if route_regions:
+                    wanted = {
+                        c[len("region:"):] for c in json.loads(row["constraints_json"])
+                        if isinstance(c, str) and c.startswith("region:")
+                    }
+                    if wanted and region not in wanted:
+                        continue
                 deadline = (
                     datetime.fromisoformat(row["deadline_at"]) if row["deadline_at"] else None
                 )
@@ -924,6 +951,28 @@ class TaskOrchestrator:
             task_id, worker_id, TaskStatus.READY, note, event_type, actor,
             worker_id=None, lease_expires_at=None,
         )
+
+    def release_worker_tasks(
+        self, worker_id: str, note: str, event_type: str, actor: str = SYSTEM_ACTOR
+    ) -> int:
+        """Return every running task leased to `worker_id` to the queue (revocation, stop)."""
+        released: list[str] = []
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            rows = connection.execute(
+                "SELECT * FROM tasks WHERE status=? AND worker_id=?",
+                (TaskStatus.RUNNING.value, worker_id),
+            ).fetchall()
+            for row in rows:
+                self._transition(
+                    connection, row, TaskStatus.READY, actor, note, event_type,
+                    {"worker_id": worker_id}, worker_id=None, lease_expires_at=None,
+                )
+                released.append(row["id"])
+            connection.commit()
+        for task_id in released:
+            self._audit(event_type, UUID(task_id), {"worker_id": worker_id}, actor)
+        return len(released)
 
     def require_attention(
         self, task_id: UUID, worker_id: str, note: str, actor: str = SYSTEM_ACTOR,

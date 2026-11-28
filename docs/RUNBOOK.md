@@ -70,6 +70,30 @@ export JARVIS_GIT_PUSH_REMOTES=origin                                  # enables
 
 `GET /v1/sandbox/status` shows Docker and image readiness. Evidence lives in `JARVIS_EVIDENCE_DIR` and is browsable on the dashboard Workers screen. For a hard disk cap put `JARVIS_SANDBOX_DIR` on a quota-limited filesystem. Container tests: `pytest -m docker`. Do not put secrets in task goals or form fields: they appear in plans and approvals.
 
+## Desktop control
+
+```bash
+export JARVIS_DESKTOP_ENABLED=true   # needs grim (Wayland) or ImageMagick `import` (X11), and xdotool for input
+```
+
+Open the dashboard Emergency screen as admin, grant `screen` and/or `input` for a few minutes with a reason, then approve each `desktop.*` action. Revoke any time; the emergency stop revokes everything. `xdotool` reaches X11/XWayland windows only. Desktop shell: see `apps/desktop/README.md`.
+
+## Remote workers
+
+```bash
+python scripts/dev_pki.py ./data/pki worker-eu-1 --region eu   # dev CA, certs, enrollment JSON
+# set the printed JARVIS_REMOTE_* variables, restart the core, then POST the JSON to /v1/remote/workers
+```
+
+Revoke with `DELETE /v1/remote/workers/{id}` (admin); watch `GET /v1/remote/workers` for `online`/`lost`. Pin tasks with the constraint `region:<name>`. Use your own CA in production.
+
+## Operations
+
+- Metrics: `GET /metrics` (bearer token). Alerts: `ops/alerts.yml`; SLOs: `docs/SLO.md`; per-alert runbooks: `docs/runbooks/`.
+- Every response carries `traceparent` and `x-request-id`; log lines can include `%(trace_id)s`.
+- Backups: `scripts/backup.py`; DR drill: `scripts/dr_drill.py`. Load: `scripts/load_test.py URL --token ...`.
+- Supply chain: `scripts/supply_chain.sh`. Release: `docs/RELEASE_CHECKLIST.md`.
+
 ## TLS and network exposure
 The API speaks plain HTTP and is meant to bind to loopback. For any remote access, terminate TLS
 at a reverse proxy (for example Caddy or nginx) on the same host, keep `JARVIS_HOST` on loopback,

@@ -7,6 +7,7 @@ from jarvis_core.approvals import ApprovalStore
 from jarvis_core.audit import AuditLog
 from jarvis_core.capabilities import ToolRegistry, build_core_registry
 from jarvis_core.config import Settings
+from jarvis_core.desktop import DesktopController, install_desktop_tools
 from jarvis_core.worker_tools import install_worker_tools
 from jarvis_core.workspace import Workspace
 
@@ -33,6 +34,7 @@ def build_registry(
     memory_store: Any,
     audit_log: AuditLog | None,
     approval_store: ApprovalStore | None,
+    desktop: DesktopController | None = None,
 ) -> ToolRegistry:
     workspace = build_workspace(settings)
     return build_core_registry(
@@ -41,5 +43,8 @@ def build_registry(
         approval_store,
         emergency_stop_path=settings.emergency_stop_path,
         workspace=workspace,
-        extensions=[lambda registry: install_worker_tools(registry, settings, workspace)],
+        extensions=[
+            lambda registry: install_worker_tools(registry, settings, workspace),
+            lambda registry: install_desktop_tools(registry, desktop) if desktop else None,
+        ],
     )

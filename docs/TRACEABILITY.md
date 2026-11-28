@@ -36,7 +36,7 @@ Run `scripts/verify.sh` before changing any status.
 | 5.4 | Approval UI | Missing | n/a | Phase 4 |
 | 5.5 | Persistent emergency stop, authenticated, audited with who/when/why | Done | `capabilities.set_emergency_stop`, ADR 0004 | `test_emergency_stop_records_who_when_and_why` |
 | 5.5 | Stop blocks mutating paths incl. supervisor and worker dispatch | Done | `ToolRegistry`, `main.worker_claim` | `test_failure_modes.py` |
-| 5.5 | Stop reaches already-running remote workers | Missing | n/a | Phase 2 (heartbeat refusal), Phase 8 (signed stop) |
+| 5.5 | Stop reaches already-running remote workers | Done | `remote_workers.RemoteDispatcher.emergency_stop`, `remote_api.py` | `test_emergency_stop_reaches_remote_workers` |
 | 5.3 | Unknown tools denied; observe allowlist | Done | `capabilities.py`, `security.py` | `test_capabilities.py`, `test_policy.py` |
 | 5.3 | Tool declares version, timeout, data class, network policy | Partial | `ToolSpec` has name/tier/schema | Remaining fields missing (Phase 6) |
 | 7.11 | Tamper-evident audit | Done | `audit.py` | `tests/test_audit.py` |
@@ -81,12 +81,25 @@ in the blueprint have passing tests.
 | 5.9 | Playwright end-to-end tests (login, task, approval, cancel, memory delete) | Done (system Chrome) | `tests/e2e/` | Needs Playwright + Chrome/Chromium; skipped otherwise |
 | 5.9 | Shared session store, SSO, multi-user roles | Missing | n/a | In-process sessions, two roles only |
 | 5.9 | Accessibility audit, responsive/mobile QA | Missing | n/a | Semantic HTML and focus styles only; no automated a11y run |
-| 5.10 | Desktop application | Missing | n/a | Phase 7 |
+| 5.10 | Permission-gated screen/input control: approval + admin grant, expiry, revoke, e-stop, rate limit, audit, visible indicator | Done (backend, dashboard indicator) | `desktop.py`, `/v1/desktop/*`, ADR 0010 | `test_desktop.py`, e2e desktop indicator test |
+| 5.10 | Tauri Linux shell (tray, notifications, loopback-only origin) | Source written; navigation policy tested; **not compiled** (needs GTK/WebKit dev packages, root) | `apps/desktop/` | `test_desktop_shell_policy.py` (Rust `policy.rs`) |
+| 5.10 | Real input injection on this host | External | n/a | Host is Wayland without X11; `xdotool` reaches XWayland only |
 | 5.10 | Path-confined `filesystem.list/read`, secrets and JARVIS data denied | Done | `workspace.py`, `capabilities.py` | `test_workspace.py` |
 | 5.11 | Container-isolated browser worker: domain allowlist, egress proxy, evidence, approvals for submit/upload | Done (Playwright; Browser Use agent loop not wired) | `browser_tools.py`, `egress_proxy.py`, `workers/browser/` | `test_browser_docker.py`, `test_workers_unit.py` |
 | 5.12 | Container-isolated coding worker: disposable workspace, diff and test report, approvals for apply, commit, push | Done (OpenHands agent loop not wired) | `code_tools.py`, `sandbox.py`, `workers/code/` | `test_workers_docker.py`, `test_workers_unit.py` |
 | 5.12 | Sealed, tamper-evident evidence with API and dashboard viewer | Done | `evidence.py`, `/v1/evidence*` | `test_evidence_api.py`, e2e evidence test |
-| 5.13 | Remote worker fleet | Missing | n/a | Phase 8 |
+| 5.13 | Worker identity over mutual TLS (test CA), enrollment, revocation | Done | `remote_workers.py`, `remote_api.py`, `pki.py`, ADR 0011 | `test_remote_workers.py` (real TLS: no cert, rogue CA, expired cert, unenrolled, revoked) |
+| 5.13 | Signed job/result envelopes, nonce replay protection | Done | `envelopes.py` | tamper, wrong key, replay, cross-worker, wrong-task tests |
+| 5.13 | Heartbeats, leases, worker loss, dead-letter, region routing | Done | `orchestration.claim_next(route_regions)`, `RemoteDispatcher` | expired-lease, worker-loss, region tests |
+| 5.13 | Remote workers executing tools | Missing | n/a | Protocol only; handler callback is the extension point |
+| 5.13 | Production PKI, CRL/OCSP, HA queue | External | n/a | Dev CA only |
 | 7.9 | SSRF/egress control | Done | allowlisting proxy blocks non-public addresses, pins resolved IP | `test_workers_unit.py`, `test_browser_docker.py` |
 | 7.10 | Worker sandboxing | Done (Docker; disk cap is polled, not a kernel quota) | `sandbox.py` | `test_workers_docker.py` (non-root, no caps, read-only fs, no network, memory/pids/time/output/disk limits, emergency-stop kill) |
-| 10 P9 | Observability, DR drills, load and failure injection | Missing | n/a | Phase 9 |
+| 10 P9 | Metrics (`/metrics`), W3C trace context, request ids in logs/headers | Done (no span exporter) | `metrics.py` | `test_observability.py` |
+| 10 P9 | Alert rules and SLOs with runbooks; rules checked against real metric names | Done | `ops/alerts.yml`, `docs/SLO.md`, `docs/runbooks/` | `test_observability.py` |
+| 10 P9 | Encrypted whole-system backup, verified restore, timed DR drill | Done | `backup.py`, `drill.py`, `scripts/dr_drill.py` | `test_backup_dr.py` |
+| 10 P9 | Failure injection (audit/DB/disk faults, corrupt DB, backup during writes) | Done | n/a | `test_failure_injection.py` |
+| 10 P9 | Load and concurrency (no double claims, chain intact under writers, burst without 5xx) | Done (smoke scale) | `scripts/load_test.py` | `test_load_and_release.py` |
+| 10 P9 | SBOM, dependency audit, image scan | Done (pip-audit clean; trivy: code worker clean after fix; browser worker not re-scanned) | `scripts/sbom.py`, `scripts/supply_chain.sh` | `test_load_and_release.py` (SBOM) |
+| 10 P9 | Signed release with verification | Done (OpenSSH signature over SHA256SUMS) | `scripts/release.py`, `docs/RELEASE_CHECKLIST.md` | `test_load_and_release.py` |
+| 10 P9 | Multi-host synthetic probes, HA, image signing/publishing, third-party pentest, legal review | External | n/a | Need infrastructure, accounts or third parties |

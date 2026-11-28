@@ -213,3 +213,39 @@ def test_evidence_panel_shows_verified_bundles_and_flags_tampering(make_page, ev
     row = page.get_by_test_id("evidence-list").locator("li", has_text="seeded tamper evidence")
     row.get_by_test_id("evidence-open").click()
     expect(page.get_by_test_id("evidence-verified")).to_contain_text("NOT VERIFIED")
+
+
+def test_desktop_grant_shows_a_visible_indicator_until_revoked(make_page):
+    admin = make_page(ADMIN_TOKEN)
+    go(admin, "emergency")
+    expect(admin.get_by_test_id("desktop-state")).to_have_text("enabled, idle")
+    expect(admin.get_by_test_id("desktop-banner")).to_be_hidden()
+    admin.get_by_test_id("desktop-reason").fill("e2e look at a dialog")
+    admin.get_by_test_id("desktop-grant").click()
+    expect(admin.get_by_test_id("desktop-banner")).to_be_visible()
+    expect(admin.get_by_test_id("desktop-banner-detail")).to_contain_text("screen")
+    expect(admin.get_by_test_id("desktop-grant-item")).to_have_count(1)
+
+    viewer = make_page(API_TOKEN)  # everyone using the dashboard sees that control is live
+    expect(viewer.get_by_test_id("desktop-banner")).to_be_visible()
+    go(viewer, "emergency")
+    expect(viewer.get_by_test_id("desktop-grant")).to_be_disabled()
+
+    admin.get_by_test_id("desktop-grant-item").get_by_role("button", name="Revoke").click()
+    expect(admin.get_by_test_id("desktop-banner")).to_be_hidden()
+    expect(admin.get_by_test_id("desktop-state")).to_have_text("enabled, idle")
+
+
+def test_notifications_use_fixed_text_and_respect_permission(make_page):
+    admin = make_page(ADMIN_TOKEN)
+    admin.evaluate("""() => {
+      window.__notes = [];
+      window.Notification = class { constructor(t, o) { window.__notes.push([t, o.body]); } };
+      Notification.permission = "denied";
+    }""")
+    notify = "() => window.jarvisNotify('JARVIS needs approval', '1 action(s)')"
+    assert admin.evaluate(notify) is False
+    assert admin.evaluate("() => window.__notes.length") == 0
+    admin.evaluate("() => { Notification.permission = 'granted'; }")
+    assert admin.evaluate(notify) is True
+    assert admin.evaluate("() => window.__notes") == [["JARVIS needs approval", "1 action(s)"]]

@@ -13,3 +13,6 @@ select{width:100%;border:1px solid #33435d;background:#0d1525;color:#f2f5fa;bord
 .voice-bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:6px}.ptt{min-width:150px}.ptt.live{background:#ff5d73;color:#2a0710;animation:pulse 1.2s infinite}.rec{animation:pulse 1.2s infinite}@keyframes pulse{50%{opacity:.55}}@media (prefers-reduced-motion:reduce){.ptt.live,.rec{animation:none}}
 
 .shot{max-width:100%;border:1px solid #253148;border-radius:10px;margin-top:10px}
+
+.banner{position:sticky;top:0;z-index:20;display:flex;gap:10px;align-items:center;justify-content:center;padding:8px 12px;background:#ff5d73;color:#2a0710;font-size:13px}.banner .rec{font-size:16px}
+.banner[hidden]{display:none}

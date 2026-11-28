@@ -38,7 +38,7 @@ def test_v1_operations_match_the_committed_contract():
 def test_all_product_routes_are_versioned():
     for operation in live_operations():
         path = operation.split(" ", 1)[1]
-        assert path == "/health" or path.startswith("/v1/"), operation
+        assert path in {"/health", "/metrics"} or path.startswith("/v1/"), operation
 
 
 def test_api_version_has_a_single_source_of_truth():

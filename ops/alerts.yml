@@ -1,0 +1,79 @@
+# Prometheus rules for JARVIS 2030. Every alert links a runbook; tests/test_observability.py
+# checks that each metric used here exists and each runbook file is present.
+groups:
+  - name: jarvis-slo-recording
+    rules:
+      - record: jarvis:http_availability:ratio_rate5m
+        expr: 1 - (sum(rate(jarvis_http_requests_total{status="5xx"}[5m])) / clamp_min(sum(rate(jarvis_http_requests_total[5m])), 1))
+      - record: jarvis:http_latency_p95:seconds_rate5m
+        expr: histogram_quantile(0.95, sum by (le) (rate(jarvis_http_request_duration_seconds_bucket[5m])))
+  - name: jarvis-alerts
+    rules:
+      - alert: JarvisDown
+        expr: absent(jarvis_up == 1)
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: JARVIS core is not reporting
+          runbook: docs/runbooks/core-down.md
+      - alert: JarvisHighErrorRate
+        expr: jarvis:http_availability:ratio_rate5m < 0.98
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: More than 2% of requests are failing with 5xx
+          runbook: docs/runbooks/high-error-rate.md
+      - alert: JarvisSlowRequests
+        expr: jarvis:http_latency_p95:seconds_rate5m > 1
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: p95 request latency is above 1 second
+          runbook: docs/runbooks/slow-requests.md
+      - alert: JarvisAuditChainBroken
+        expr: jarvis_audit_chain_valid == 0
+        labels: {severity: critical}
+        annotations:
+          summary: The audit hash chain failed verification (possible tampering or corruption)
+          runbook: docs/runbooks/audit-chain-broken.md
+      - alert: JarvisEmergencyStopActive
+        expr: jarvis_emergency_stop_active == 1
+        labels: {severity: warning}
+        annotations:
+          summary: Emergency stop is active; mutating work is halted
+          runbook: docs/runbooks/emergency-stop.md
+      - alert: JarvisTaskQueueStalled
+        expr: jarvis_task_queue_oldest_age_seconds > 600 and jarvis_emergency_stop_active == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: A task has waited more than 10 minutes for a worker
+          runbook: docs/runbooks/queue-stalled.md
+      - alert: JarvisTasksNeedAttention
+        expr: jarvis_tasks{status="requires_attention"} > 0
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: Dead-lettered tasks are waiting for an operator
+          runbook: docs/runbooks/dead-lettered-tasks.md
+      - alert: JarvisRemoteWorkerLost
+        expr: jarvis_remote_workers{state="lost"} > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: A remote worker stopped heartbeating
+          runbook: docs/runbooks/remote-worker-lost.md
+      - alert: JarvisDesktopControlLong
+        expr: jarvis_desktop_grants_active > 0
+        for: 20m
+        labels: {severity: warning}
+        annotations:
+          summary: Desktop control has been granted for over 20 minutes
+          runbook: docs/runbooks/desktop-control.md
+      - alert: JarvisLoginFailures
+        expr: sum(rate(jarvis_http_requests_total{route="/v1/session/login",status="4xx"}[5m])) > 0.5
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: Sustained failed sign-in attempts
+          runbook: docs/runbooks/login-failures.md

@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Notifications and the tray indicator, for the trusted local JARVIS origin only.",
+  "windows": ["main"],
+  "remote": { "urls": ["http://127.0.0.1:8000/*", "http://localhost:8000/*"] },
+  "permissions": [
+    "notification:allow-is-permission-granted",
+    "notification:allow-request-permission",
+    "notification:allow-notify"
+  ]
+}

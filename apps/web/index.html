@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/app.css">
   <script src="/app.js" defer></script>
   <script src="/voice.js" defer></script>
+  <script src="/desktop-bridge.js" defer></script>
 </head>
 <body>
   <section id="login-view" class="login" hidden>
@@ -23,6 +24,11 @@
   </section>
 
   <div id="app-view" hidden>
+    <div id="desktop-banner" class="banner" role="alert" hidden data-testid="desktop-banner">
+      <span class="rec" aria-hidden="true">●</span>
+      <strong>DESKTOP CONTROL ACTIVE</strong>
+      <span id="desktop-banner-detail" data-testid="desktop-banner-detail"></span>
+    </div>
     <header class="topbar">
       <div>
         <p class="eyebrow">PERSONAL AI CONTROL PLANE</p>
@@ -196,6 +202,28 @@
             <button type="button" id="estop-off" class="secondary" data-testid="estop-off">Release</button></div>
           </form>
           <p id="estop-message" class="message" role="status" data-testid="estop-message"></p>
+        </div>
+      </section>
+      <section data-screen="emergency" hidden>
+        <div class="panel" id="desktop-panel">
+          <div class="panel-heading"><div><p class="eyebrow">SCREEN &amp; INPUT</p><h3>Desktop control</h3></div>
+            <span id="desktop-state" class="pill" data-testid="desktop-state">unknown</span></div>
+          <p class="muted">Seeing or driving this computer needs a time-boxed grant from you <em>and</em> an exact approval for each action. Grants vanish on restart and on emergency stop.</p>
+          <form id="desktop-form" class="stack">
+            <div class="row">
+              <label class="check"><input type="checkbox" id="desktop-scope-screen" checked data-testid="desktop-scope-screen"> screen (screenshots)</label>
+              <label class="check"><input type="checkbox" id="desktop-scope-input" data-testid="desktop-scope-input"> input (mouse and keyboard)</label>
+              <select id="desktop-minutes" aria-label="Grant duration" data-testid="desktop-minutes">
+                <option value="1">1 minute</option><option value="5" selected>5 minutes</option><option value="15">15 minutes</option>
+              </select>
+            </div>
+            <input id="desktop-reason" maxlength="300" placeholder="Why? (recorded in the audit trail)" data-testid="desktop-reason">
+            <div class="row"><button type="button" id="desktop-grant" data-testid="desktop-grant">Grant access</button>
+            <button type="button" id="desktop-revoke-all" class="secondary" data-testid="desktop-revoke-all">Revoke all</button></div>
+          </form>
+          <p id="desktop-message" class="message" role="status" data-testid="desktop-message"></p>
+          <ul id="desktop-grants" class="item-list" data-testid="desktop-grants"></ul>
+          <p id="desktop-backend" class="muted"></p>
         </div>
       </section>
       <footer><span>JARVIS Core owns policy and execution.</span><span id="session-note"></span></footer>

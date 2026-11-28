@@ -116,6 +116,7 @@ def server(tmp_path_factory, speech_wav, evidence_seed):
         "JARVIS_OLLAMA_BASE_URL": f"http://127.0.0.1:{fake.server_port}",
         "JARVIS_RATE_LIMIT_REQUESTS": "100000",
         "JARVIS_EVIDENCE_DIR": str(evidence_seed[0]),
+        "JARVIS_DESKTOP_ENABLED": "true",
     }
     if speech_wav is not None:  # real speech models for the voice UI tests
         env.update({

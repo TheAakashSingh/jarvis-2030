@@ -19,6 +19,11 @@ HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 DOC_PATHS = {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
 EXPECTED_ADMIN_ROUTES = {
     ("GET", "/v1/emergency-stop"),
+    ("POST", "/v1/remote/workers"),
+    ("DELETE", "/v1/remote/workers/{worker_id}"),
+    ("POST", "/v1/desktop/grants"),
+    ("DELETE", "/v1/desktop/grants"),
+    ("DELETE", "/v1/desktop/grants/{grant_id}"),
     ("POST", "/v1/emergency-stop"),
     ("DELETE", "/v1/emergency-stop"),
     ("POST", "/v1/approvals"),

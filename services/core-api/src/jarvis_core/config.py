@@ -84,6 +84,23 @@ class Settings(BaseSettings):
     git_author_name: str = "JARVIS 2030"
     git_author_email: str = "jarvis@localhost"
 
+    # Desktop control (screen capture and input). Off by default; even when on, every action
+    # needs an exact approval plus an active admin-created grant (see desktop.py).
+    desktop_enabled: bool = False
+    desktop_max_grant_seconds: int = 900
+    desktop_max_actions_per_minute: int = 30
+
+    # Remote workers (mutual TLS, signed envelopes). A separate listener, off by default.
+    remote_workers_enabled: bool = False
+    remote_host: str = "127.0.0.1"
+    remote_port: int = 8443
+    remote_tls_cert: str | None = None
+    remote_tls_key: str | None = None
+    remote_client_ca: str | None = None
+    remote_signing_key_path: str = "./data/remote_signing.key"
+    remote_db_path: str = "./data/remote_workers.db"
+    remote_stale_seconds: int = 90
+
     database_url: str | None = None
     memory_db_path: str = "./data/jarvis.db"
     task_db_path: str = "./data/tasks.db"
@@ -168,6 +185,17 @@ class Settings(BaseSettings):
         ):
             if amount < 1:
                 raise ValueError(f"{name} must be positive")
+        if self.remote_workers_enabled and not (
+            self.remote_tls_cert and self.remote_tls_key and self.remote_client_ca
+        ):
+            raise ValueError(
+                "JARVIS_REMOTE_TLS_CERT, JARVIS_REMOTE_TLS_KEY and JARVIS_REMOTE_CLIENT_CA "
+                "are required when remote workers are enabled"
+            )
+        if not 1 <= self.remote_port <= 65535 or self.remote_stale_seconds < 5:
+            raise ValueError("JARVIS_REMOTE_PORT or JARVIS_REMOTE_STALE_SECONDS is out of range")
+        if self.desktop_max_grant_seconds < 1 or self.desktop_max_actions_per_minute < 1:
+            raise ValueError("JARVIS_DESKTOP_* limits must be positive")
         if self.sandbox_cpus <= 0:
             raise ValueError("JARVIS_SANDBOX_CPUS must be positive")
         if self.planner not in {"rule-based", "ollama"}:

@@ -53,6 +53,12 @@ Authentication is mandatory ([ADR 0002](adr/0002-mandatory-authentication-and-pr
 - Tool tiers: `code.run`, `browser.read` Operate; `code.apply_diff`, `browser.submit_form` Modify; `git.commit`, `browser.upload` Privileged; `git.push` Critical. All need exact approvals; apply and upload are bound to content digests.
 - Page text, logs and diffs are untrusted data; evidence is sealed with hashes and served as inert text. See [ADR 0009](adr/0009-sandboxed-workers.md) for limits (disk cap is polled; git repo config is trusted).
 
+## Desktop control
+- Screen and input need an exact approval **and** an active admin grant (scope `screen`/`input`, at most 15 minutes, in memory only). The emergency stop and a restart revoke every grant. A banner shows on every dashboard screen and on the desktop tray while a grant is live. Screenshots are sealed evidence; typed text is never logged. See [ADR 0010](adr/0010-desktop-control.md).
+
+## Remote workers
+- A separate mTLS-only listener. Workers are enrolled by certificate fingerprint plus an Ed25519 key, receive core-signed jobs with one-time nonces, and return worker-signed results. Revocation and the emergency stop release leases immediately. They never hold the admin token. See [ADR 0011](adr/0011-remote-workers.md).
+
 ## Approval semantics
 Approval is bound to the canonical digest of the whole action (tool, tier, target, rationale
 and arguments) and has an expiry. Approval is single-use and is consumed atomically

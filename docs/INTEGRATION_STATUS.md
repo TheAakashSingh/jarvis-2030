@@ -52,8 +52,8 @@ Updated: 2026-11-28
 - Actual worker process/handler runtime, sandbox isolation, per-worker identity, runtime process termination and durable distributed queue.
 - Encrypted memory, semantic retrieval and retention enforcement across derived indexes.
 - Wake-word runtime, microphone capture, TTS and complete voice conversation loop.
-- Tauri desktop shell, screen capture and computer-use permissions.
-- Distributed worker identity, mTLS, leases, heartbeats, cancellation and revocation.
+- Compiled Tauri desktop shell (source written; GTK/WebKit dev packages needed) and real input injection on Wayland.
+- Remote workers that execute tools themselves (the mTLS/envelope/lease protocol is implemented and tested).
 - Backup/restore, production observability, rate limiting and penetration testing.
 
 Source vendored ≠ dependency installed ≠ adapter implemented ≠ runtime tested. CI verifies code contracts and tests, not the user's local microphone, Chrome profile, Ollama model or external worker deployment.

@@ -19,3 +19,7 @@ build/
 logs/
 data/
 secrets/
+
+# Tauri build output
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/

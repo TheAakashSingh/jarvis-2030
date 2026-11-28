@@ -105,6 +105,8 @@ async function refreshHealth() {
     $("#health-dot").className = "dot ok";
     setText("#health-label", "Core online");
     $("#estop-badge").hidden = !settings.emergency_stop_active;
+    await refreshDesktop();
+    await notifyOnChanges(settings);
   } catch (error) {
     if (error instanceof AuthRequired) return;
     $("#health-dot").className = "dot bad";
@@ -112,12 +114,82 @@ async function refreshHealth() {
   }
 }
 
+// ---------------------------------------------------------------- desktop control indicator
+const desktop = { grants: [], enabled: false, lastPending: null, lastStop: null };
+
+function renderBanner() {
+  const now = Date.now() / 1000;
+  const live = desktop.grants.filter((g) => g.expires_at > now);
+  $("#desktop-banner").hidden = live.length === 0;
+  if (window.jarvisIndicator) window.jarvisIndicator(live.length > 0);
+  if (!live.length) return;
+  const scopes = [...new Set(live.flatMap((g) => g.scopes))].sort().join(" + ");
+  const until = new Date(Math.max(...live.map((g) => g.expires_at)) * 1000).toLocaleTimeString();
+  setText("#desktop-banner-detail", `${scopes} until ${until}`);
+}
+setInterval(renderBanner, 1000);
+
+async function refreshDesktop() {
+  const status = await api("/v1/desktop/status");
+  desktop.enabled = status.enabled;
+  desktop.grants = status.grants;
+  desktop.backend = status.backend;
+  renderBanner();
+}
+
+async function notifyOnChanges(settings) {
+  if (!window.jarvisNotify) return;
+  if (desktop.lastStop === false && settings.emergency_stop_active) {
+    window.jarvisNotify("JARVIS emergency stop", "Emergency stop is active.");
+  }
+  desktop.lastStop = !!settings.emergency_stop_active;
+  const { items } = await api("/v1/tasks?status=awaiting_approval&limit=50");
+  if (desktop.lastPending !== null && items.length > desktop.lastPending) {
+    window.jarvisNotify("JARVIS needs approval", `${items.length} action(s) are waiting for you.`);
+  }
+  desktop.lastPending = items.length;
+}
+
+async function loadDesktopPanel() {
+  await refreshDesktop();
+  const adminOnly = ["#desktop-grant", "#desktop-revoke-all", "#desktop-reason", "#desktop-minutes",
+    "#desktop-scope-screen", "#desktop-scope-input"];
+  adminOnly.forEach((id) => { $(id).disabled = !state.isAdmin || !desktop.enabled; });
+  setText("#desktop-state", desktop.enabled ? (desktop.grants.length ? "ACTIVE" : "enabled, idle") : "disabled");
+  $("#desktop-state").classList.toggle("danger", desktop.grants.length > 0);
+  setText("#desktop-message", !desktop.enabled ? "Desktop control is disabled (JARVIS_DESKTOP_ENABLED=false)."
+    : state.isAdmin ? "" : "Sign in with the admin token to grant or revoke access.");
+  const b = desktop.backend || {};
+  setText("#desktop-backend", desktop.enabled
+    ? `Capture: ${b.screenshot || "unavailable"} · input: ${b.input || "unavailable"}${b.input_note ? ` (${b.input_note})` : ""}` : "");
+  listOf("#desktop-grants", desktop.grants, (g) => h("li", { class: "item", "data-testid": "desktop-grant-item" },
+    h("div", {}, h("strong", {}, g.scopes.join(" + ")),
+      h("small", {}, `${g.reason} · granted by ${g.granted_by} · ${g.seconds_remaining}s left`)),
+    h("button", { class: "secondary small", disabled: !state.isAdmin, type: "button",
+      onclick: guard("#desktop-message", async () => { await del(`/v1/desktop/grants/${g.id}`); await loadDesktopPanel(); }) }, "Revoke")),
+    "No active grants.");
+}
+$("#desktop-grant").addEventListener("click", guard("#desktop-message", async () => {
+  const scopes = [];
+  if ($("#desktop-scope-screen").checked) scopes.push("screen");
+  if ($("#desktop-scope-input").checked) scopes.push("input");
+  await post("/v1/desktop/grants", { scopes, minutes: Number($("#desktop-minutes").value),
+    reason: $("#desktop-reason").value.trim() });
+  setText("#desktop-message", "Access granted.");
+  await loadDesktopPanel();
+}));
+$("#desktop-revoke-all").addEventListener("click", guard("#desktop-message", async () => {
+  await del("/v1/desktop/grants");
+  setText("#desktop-message", "All grants revoked.");
+  await loadDesktopPanel();
+}));
+
 // ---------------------------------------------------------------- routing
 const SCREENS = ["chat", "tasks", "approvals", "tools", "memory", "workers", "audit", "settings", "emergency"];
 const loaders = {
   chat: () => loadConversations(), tasks: () => loadTasks(), approvals: () => loadApprovals(),
   tools: () => loadTools(), memory: () => searchMemory(), workers: () => loadWorkers(),
-  audit: () => loadAudit(), settings: () => loadSettings(), emergency: () => loadEmergency(),
+  audit: () => loadAudit(), settings: () => loadSettings(), emergency: () => Promise.all([loadEmergency(), loadDesktopPanel()]),
 };
 function route() {
   if ($("#app-view").hidden) return;

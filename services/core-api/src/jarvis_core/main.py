@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import threading
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -41,6 +42,8 @@ from jarvis_core.conversation import (
     ConversationStore,
     assemble_context,
 )
+from jarvis_core.desktop import DesktopController, default_backend
+from jarvis_core.envelopes import load_or_create_private_key
 from jarvis_core.evidence import EvidenceError
 from jarvis_core.langgraph_adapter import build_supervisor_graph
 from jarvis_core.limits import RequestBodyLimitMiddleware
@@ -51,6 +54,12 @@ from jarvis_core.memory import (
     RetentionPolicy,
     build_memory_store,
 )
+from jarvis_core.metrics import (
+    REGISTRY,
+    TraceMetricsMiddleware,
+    gauge,
+    install_log_correlation,
+)
 from jarvis_core.orchestration import (
     USER_PLANNER,
     IdempotencyConflict,
@@ -59,6 +68,8 @@ from jarvis_core.orchestration import (
 from jarvis_core.planning import describe_plan, validate_plan
 from jarvis_core.providers import ModelProvider, ModelRequest, OllamaProvider
 from jarvis_core.registry_factory import build_registry
+from jarvis_core.remote_api import RemoteServer, build_remote_app
+from jarvis_core.remote_workers import RemoteDispatcher, WorkerRegistry
 from jarvis_core.runtime import build_planner, build_worker
 from jarvis_core.schemas import (
     EmergencyStopRequest,
@@ -102,6 +113,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         raise RuntimeError("JARVIS_API_TOKEN is required; refusing to start unauthenticated")
     if settings.local_worker_enabled:
         local_worker.start()
+    if remote_server is not None:
+        await run_in_threadpool(remote_server.start)
     await run_in_threadpool(memory_store.purge_expired)
     state.semantic_enabled = False
     if settings.semantic_retrieval:
@@ -119,6 +132,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         if purge_task is not None:
             purge_task.cancel()
         local_worker.stop()
+        if remote_server is not None:
+            await run_in_threadpool(remote_server.stop)
 
 
 class _RuntimeState:
@@ -165,6 +180,8 @@ def _body_limit_for_path(path: str) -> int:
 
 app.add_middleware(RequestBodyLimitMiddleware, limit_for_path=_body_limit_for_path)
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(TraceMetricsMiddleware)  # outermost: measures everything, incl. 401/413/429
+install_log_correlation()
 app.include_router(approval_router)
 
 audit_log = AuditLog(settings.audit_db_path)
@@ -187,7 +204,18 @@ memory_store = build_memory_store(
 )
 voice_transcriber = VoiceTranscriber(model_size=settings.voice_model_size)
 approval_store = ApprovalStore(settings.approval_db_path)
-tool_registry = build_registry(settings, memory_store, audit_log, approval_store)
+desktop_controller = (
+    DesktopController(
+        default_backend(), audit_log, build_evidence_store(settings),
+        max_grant_seconds=settings.desktop_max_grant_seconds,
+        max_actions_per_minute=settings.desktop_max_actions_per_minute,
+    )
+    if settings.desktop_enabled
+    else None
+)
+tool_registry = build_registry(
+    settings, memory_store, audit_log, approval_store, desktop=desktop_controller
+)
 conversation_store = ConversationStore(settings.conversation_db_path)
 chat_provider: ModelProvider = OllamaProvider(
     base_url=settings.ollama_base_url, model=settings.ollama_model
@@ -216,10 +244,65 @@ _tts_lock = threading.Lock()
 planner = build_planner(settings, tool_registry)
 local_worker = build_worker(settings, orchestrator, tool_registry)
 
+remote_dispatcher: RemoteDispatcher | None = None
+remote_server: RemoteServer | None = None
+if settings.remote_workers_enabled:
+    assert settings.remote_tls_cert and settings.remote_tls_key and settings.remote_client_ca
+    remote_dispatcher = RemoteDispatcher(
+        orchestrator,
+        WorkerRegistry(settings.remote_db_path),
+        load_or_create_private_key(settings.remote_signing_key_path),
+        audit_log,
+        emergency_stopped=lambda: tool_registry.emergency_stopped,
+        stale_seconds=settings.remote_stale_seconds,
+    )
+    tool_registry.add_emergency_stop_hook(remote_dispatcher.emergency_stop)
+    remote_server = RemoteServer(
+        build_remote_app(remote_dispatcher), settings.remote_host, settings.remote_port,
+        settings.remote_tls_cert, settings.remote_tls_key, settings.remote_client_ca,
+    )
+
 
 @app.get("/health", tags=["system"])
 async def health() -> dict[str, str]:
     return {"status": "ok", "service": "jarvis-core-api"}
+
+
+_audit_chain_cache: dict[str, float] = {"checked_at": 0.0, "valid": 1.0, "events": 0.0}
+AUDIT_VERIFY_TTL_SECONDS = 60.0
+
+
+def _collect_gauges() -> dict[str, list[tuple[dict[str, str], float]]]:
+    now = time.monotonic()
+    if now - _audit_chain_cache["checked_at"] >= AUDIT_VERIFY_TTL_SECONDS:
+        report = audit_log.verify()  # full chain walk, so cached between scrapes
+        _audit_chain_cache.update(
+            checked_at=now, valid=1.0 if report["valid"] else 0.0,
+            events=float(report["events_checked"]))
+    by_status = orchestrator.count_by_status()
+    grants = desktop_controller.active() if desktop_controller else []
+    remote_states: dict[str, int] = {}
+    if remote_dispatcher is not None:
+        for worker in remote_dispatcher.describe():
+            remote_states[worker["state"]] = remote_states.get(worker["state"], 0) + 1
+    return {
+        "jarvis_up": [gauge(1)],
+        "jarvis_emergency_stop_active": [gauge(1 if tool_registry.emergency_stopped else 0)],
+        "jarvis_tasks": [gauge(n, status=status) for status, n in sorted(by_status.items())],
+        "jarvis_task_queue_oldest_age_seconds": [gauge(orchestrator.oldest_queued_age_seconds())],
+        "jarvis_audit_chain_valid": [gauge(_audit_chain_cache["valid"])],
+        "jarvis_audit_events": [gauge(_audit_chain_cache["events"])],
+        "jarvis_desktop_grants_active": [gauge(len(grants))],
+        "jarvis_remote_workers": [gauge(n, state=s) for s, n in sorted(remote_states.items())],
+        "jarvis_local_worker_running": [gauge(1 if local_worker.running else 0)],
+    }
+
+
+@app.get("/metrics", tags=["system"], response_class=Response)
+async def metrics() -> Response:
+    """Prometheus text metrics. Authenticated: scrape with the API token as a bearer token."""
+    body = REGISTRY.render(await run_in_threadpool(_collect_gauges))
+    return Response(body, media_type="text/plain; version=0.0.4; charset=utf-8")
 
 
 @app.get("/v1/system", tags=["system"])
@@ -515,6 +598,50 @@ async def list_workers() -> dict[str, object]:
 evidence_store = build_evidence_store(settings)
 
 
+class RemoteWorkerEnrollment(BaseModel):
+    worker_id: str = Field(min_length=1, max_length=64)
+    region: str = Field(min_length=1, max_length=32)
+    cert_sha256: str = Field(min_length=64, max_length=64)
+    public_key: str = Field(min_length=1, max_length=100)
+
+
+@app.get("/v1/remote/workers", tags=["workers"])
+async def list_remote_workers() -> dict[str, object]:
+    if remote_dispatcher is None:
+        return {"enabled": False, "workers": []}
+    workers = await run_in_threadpool(remote_dispatcher.describe)
+    return {"enabled": True, "core_public_key": remote_dispatcher.public_key,
+            "workers": workers}
+
+
+@app.post("/v1/remote/workers", status_code=201, tags=["workers"])
+async def enroll_remote_worker(
+    body: RemoteWorkerEnrollment, principal: AdminPrincipal
+) -> dict[str, object]:
+    if remote_dispatcher is None:
+        raise HTTPException(status_code=403, detail="Remote workers are disabled")
+    try:
+        worker = await run_in_threadpool(
+            remote_dispatcher.registry.register, body.worker_id, body.region,
+            body.cert_sha256, body.public_key, principal,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit_log.append("remote.worker_enrolled", principal, worker.worker_id,
+                     {"region": worker.region, "cert_sha256": worker.cert_sha256})
+    return {"worker_id": worker.worker_id, "region": worker.region, "status": worker.status}
+
+
+@app.delete("/v1/remote/workers/{worker_id}", tags=["workers"])
+async def revoke_remote_worker(worker_id: str, principal: AdminPrincipal) -> dict[str, object]:
+    if remote_dispatcher is None:
+        raise HTTPException(status_code=403, detail="Remote workers are disabled")
+    try:
+        return await run_in_threadpool(remote_dispatcher.revoke, worker_id, principal)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Active worker not found") from exc
+
+
 @app.get("/v1/evidence", tags=["workers"])
 async def list_evidence(limit: int = Query(default=50, ge=1, le=200)) -> dict[str, object]:
     return {"items": evidence_store.recent(limit)}
@@ -546,6 +673,50 @@ async def download_evidence_file(
         media_type="image/png" if is_image else "text/plain; charset=utf-8",
         headers={"Content-Disposition": "inline" if is_image else "attachment"},
     )
+
+
+class DesktopGrantRequest(BaseModel):
+    scopes: list[str] = Field(min_length=1, max_length=2)
+    minutes: float = Field(gt=0, le=60)
+    reason: str = Field(min_length=1, max_length=300)
+
+
+@app.get("/v1/desktop/status", tags=["desktop"])
+async def desktop_status() -> dict[str, object]:
+    """Whether desktop control is available and any active grants (drives the indicator)."""
+    if desktop_controller is None:
+        return {"enabled": False, "indicator": False, "grants": []}
+    return await asyncio.to_thread(desktop_controller.status)
+
+
+def _desktop() -> DesktopController:
+    if desktop_controller is None:
+        raise HTTPException(status_code=403, detail="Desktop control is disabled")
+    return desktop_controller
+
+
+@app.post("/v1/desktop/grants", status_code=201, tags=["desktop"])
+async def create_desktop_grant(
+    body: DesktopGrantRequest, principal: AdminPrincipal
+) -> dict[str, object]:
+    if tool_registry.emergency_stopped:
+        raise HTTPException(status_code=409, detail="Emergency stop is active")
+    try:
+        return _desktop().grant(principal, body.scopes, int(body.minutes * 60), body.reason)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.delete("/v1/desktop/grants", tags=["desktop"])
+async def revoke_all_desktop_grants(principal: AdminPrincipal) -> dict[str, object]:
+    return {"revoked": _desktop().revoke_all(principal)}
+
+
+@app.delete("/v1/desktop/grants/{grant_id}", tags=["desktop"])
+async def revoke_desktop_grant(grant_id: str, principal: AdminPrincipal) -> dict[str, object]:
+    if not _desktop().revoke(grant_id, principal):
+        raise HTTPException(status_code=404, detail="Grant not found")
+    return {"revoked": True}
 
 
 @app.get("/v1/sandbox/status", tags=["workers"])
