@@ -47,9 +47,13 @@ def _principal(
 @router.post("", status_code=201)
 def issue_approval(
     request: ApprovalIssueRequest,
-    principal: str = Depends(_principal),
+    principal: Annotated[str, Depends(_principal)],
 ) -> dict[str, object]:
-    record = _store.issue(request.action, approved_by=principal, ttl_seconds=request.ttl_seconds)
+    record = _store.issue(
+        request.action,
+        approved_by=principal,
+        ttl_seconds=request.ttl_seconds,
+    )
     _audit.append(
         "approval.issued",
         principal,
