@@ -15,7 +15,7 @@ Updated: 2026-11-28
 | Ollama | Basic adapter | Non-streaming generation endpoint; actual local inference still needs machine verification |
 | PostgreSQL memory backend | Implemented (not live-verified) | Optional SQLAlchemy adapter, psycopg 3 URL handling and Alembic baseline; requires configured PostgreSQL service and migration run |
 | Memory export/delete | Implemented | Paginated export and delete endpoints; both write metadata-only audit events |
-| Local web dashboard | Implemented (local-only) | Static dashboard for task intake, registered tools, status and memory; API must remain loopback-only until auth is added |
+| Local web dashboard | Implemented (local-only) | Static dashboard for task intake, registered tools, status and memory; general API routes remain unauthenticated and must stay loopback-only |
 | WAV transcription adapter | Implemented (optional runtime) | Bounded mono 16 kHz PCM WAV endpoint; tested with injected model, faster-whisper inference requires optional dependency and host verification |
 
 ## Source vendored, runtime not enabled
