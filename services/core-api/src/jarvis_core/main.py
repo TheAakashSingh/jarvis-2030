@@ -1259,6 +1259,10 @@ async def chat_stream(
         except httpx.TimeoutException:
             yield _sse("error", {"detail": "Local model request timed out"})
             return
+        except httpx.HTTPStatusError as exc:
+            # Status code only: never echo provider bodies or request URLs (they may hold keys).
+            yield _sse("error", {"detail": f"Model provider returned HTTP {exc.response.status_code}"})
+            return
         except httpx.HTTPError:
             yield _sse("error", {"detail": "Local model provider is unavailable"})
             return
