@@ -10,7 +10,7 @@ from uuid import UUID
 from jarvis_core.approvals import ApprovalStore
 from jarvis_core.audit import AuditLog
 from jarvis_core.memory import SQLiteMemoryStore
-from jarvis_core.security import ActionProposal, PermissionTier, evaluate_action
+from jarvis_core.security import OBSERVE_ALLOWLIST, ActionProposal, PermissionTier, evaluate_action
 from jarvis_core.system_tools import system_health
 
 ToolHandler = Callable[[dict[str, Any]], Any]
@@ -67,6 +67,11 @@ class ToolRegistry:
     def register(self, spec: ToolSpec) -> None:
         if spec.name in self._tools:
             raise ValueError(f"Tool already registered: {spec.name}")
+        if spec.tier == PermissionTier.OBSERVE:
+            if not spec.read_only or spec.name not in OBSERVE_ALLOWLIST:
+                raise ValueError("Observe-tier tools must be read-only and explicitly allowlisted")
+        elif spec.read_only:
+            raise ValueError("Non-observe tools cannot be registered as read-only")
         self._tools[spec.name] = spec
 
     def describe(self) -> list[dict[str, Any]]:
@@ -106,6 +111,7 @@ class ToolRegistry:
             tier=spec.tier,
             target=target,
             rationale=rationale,
+            arguments=payload,
         )
         decision = evaluate_action(action)
         if not decision.allowed:
