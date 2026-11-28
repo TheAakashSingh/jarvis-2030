@@ -2,7 +2,12 @@ from jarvis_core.security import ActionProposal, PermissionTier, evaluate_action
 
 
 def proposal(name: str, tier: PermissionTier) -> ActionProposal:
-    return ActionProposal(tool_name=name, tier=tier, target="local-machine", rationale="Test policy")
+    return ActionProposal(
+        tool_name=name,
+        tier=tier,
+        target="local-machine",
+        rationale="Test policy",
+    )
 
 
 def test_allowlisted_observe_is_allowed() -> None:

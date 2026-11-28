@@ -5,13 +5,16 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+MEMORY_KIND_PATTERN = "^(working|episodic|semantic|procedural|preference)$"
+RETENTION_PATTERN = "^(session|standard|long_term)$"
+
 
 class MemoryCreate(BaseModel):
     content: str = Field(min_length=1, max_length=10000)
-    kind: str = Field(default="episodic", pattern="^(working|episodic|semantic|procedural|preference)$")
+    kind: str = Field(default="episodic", pattern=MEMORY_KIND_PATTERN)
     source: str = Field(default="user", min_length=1, max_length=200)
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
-    retention: str = Field(default="standard", pattern="^(session|standard|long_term)$")
+    retention: str = Field(default="standard", pattern=RETENTION_PATTERN)
 
 
 class SQLiteMemoryStore:

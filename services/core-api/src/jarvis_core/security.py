@@ -35,14 +35,31 @@ class PolicyDecision(BaseModel):
 def evaluate_action(action: ActionProposal) -> PolicyDecision:
     """Fail closed. This evaluates policy only; it does not execute the proposed action."""
     if action.tier == PermissionTier.OBSERVE and action.tool_name in OBSERVE_ALLOWLIST:
-        return PolicyDecision(allowed=True, requires_approval=False, reason="Allowlisted read-only tool")
+        return PolicyDecision(
+            allowed=True,
+            requires_approval=False,
+            reason="Allowlisted read-only tool",
+        )
     if action.tier == PermissionTier.OBSERVE:
-        return PolicyDecision(allowed=False, requires_approval=True, reason="Read-only tool is not allowlisted")
+        return PolicyDecision(
+            allowed=False,
+            requires_approval=True,
+            reason="Read-only tool is not allowlisted",
+        )
     if action.tier == PermissionTier.OPERATE:
-        return PolicyDecision(allowed=False, requires_approval=True,
-                              reason="Operate actions require registered tools and scoped approval")
+        return PolicyDecision(
+            allowed=False,
+            requires_approval=True,
+            reason="Operate actions require registered tools and scoped approval",
+        )
     if action.tier == PermissionTier.MODIFY:
-        return PolicyDecision(allowed=False, requires_approval=True,
-                              reason="Modification requires an isolated workspace and approval")
-    return PolicyDecision(allowed=False, requires_approval=True,
-                          reason="Privileged and critical actions are blocked pending explicit approval")
+        return PolicyDecision(
+            allowed=False,
+            requires_approval=True,
+            reason="Modification requires an isolated workspace and approval",
+        )
+    return PolicyDecision(
+        allowed=False,
+        requires_approval=True,
+        reason="Privileged and critical actions are blocked pending approval",
+    )
