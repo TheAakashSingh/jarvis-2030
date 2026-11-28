@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jarvis-2030"
-version = "0.4.0"
+version = "0.5.0"
 description = "Hybrid, local-first personal AI orchestration platform"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -19,9 +19,13 @@ dependencies = [
 
 [project.optional-dependencies]
 orchestration = ["langgraph>=0.2,<2.0"]
+mcp = ["mcp>=2.0,<3.0"]
 storage = ["sqlalchemy>=2.0,<3.0", "alembic>=1.13,<2.0", "psycopg[binary]>=3.2,<4.0", "pgvector>=0.3,<1.0"]
 voice = ["faster-whisper>=1.0,<2.0", "openwakeword>=0.6,<1.0"]
 dev = ["pytest>=8.3,<9.0", "pytest-asyncio>=0.24,<1.0", "ruff>=0.6,<1.0"]
+
+[project.scripts]
+jarvis-mcp = "jarvis_core.mcp_server:main"
 
 [tool.setuptools.packages.find]
 where = ["services/core-api/src"]

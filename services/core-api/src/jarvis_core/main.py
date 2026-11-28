@@ -3,21 +3,30 @@ from typing import Annotated
 import httpx
 from fastapi import FastAPI, HTTPException, Query
 
+from jarvis_core.agents import agent_catalog
+from jarvis_core.capabilities import build_core_registry
 from jarvis_core.config import settings
+from jarvis_core.langgraph_adapter import build_supervisor_graph
 from jarvis_core.memory import MemoryCreate, SQLiteMemoryStore
 from jarvis_core.orchestration import TaskOrchestrator
 from jarvis_core.providers import ModelRequest, OllamaProvider
-from jarvis_core.schemas import TaskRecord, TaskRequest
+from jarvis_core.schemas import (
+    SupervisorExecutionRequest,
+    TaskRecord,
+    TaskRequest,
+    ToolInvokeRequest,
+)
 from jarvis_core.security import ActionProposal, PermissionTier, evaluate_action
 from jarvis_core.system_tools import system_health
 
 app = FastAPI(
     title="JARVIS 2030 Core API",
-    version="0.4.0",
-    description="Local-first control plane with a single allowlisted read-only system tool.",
+    version="0.5.0",
+    description="JARVIS control plane with policy-gated read-only capabilities and MCP adapters.",
 )
 orchestrator = TaskOrchestrator()
 memory_store = SQLiteMemoryStore(settings.memory_db_path)
+tool_registry = build_core_registry(memory_store)
 
 
 @app.get("/health", tags=["system"])
@@ -27,7 +36,16 @@ async def health() -> dict[str, str]:
 
 @app.get("/v1/system", tags=["system"])
 async def system_info() -> dict[str, str]:
-    return {"name": "JARVIS 2030", "stage": "foundation", "execution": "read_only_tools_only"}
+    return {
+        "name": "JARVIS 2030",
+        "stage": "integrated-control-plane",
+        "execution": "policy_gated_read_only_tools",
+    }
+
+
+@app.get("/v1/agents", tags=["agents"])
+async def list_agents() -> dict[str, object]:
+    return {"agents": agent_catalog()}
 
 
 @app.post("/v1/tasks", response_model=TaskRecord, status_code=202, tags=["tasks"])
@@ -42,14 +60,7 @@ async def policy_evaluate(action: ActionProposal) -> dict[str, object]:
 
 @app.get("/v1/tools", tags=["tools"])
 async def list_tools() -> dict[str, object]:
-    return {
-        "tools": [{
-            "name": "system.health",
-            "permission_tier": "T0",
-            "description": "Read CPU, memory, disk and platform summary",
-            "read_only": True,
-        }]
-    }
+    return {"tools": tool_registry.describe()}
 
 
 @app.get("/v1/tools/system.health", tags=["tools"])
@@ -63,6 +74,31 @@ async def read_system_health() -> dict[str, object]:
     if not decision.allowed:
         raise HTTPException(status_code=403, detail=decision.reason)
     return system_health()
+
+
+@app.post("/v1/tools/{tool_name}/invoke", tags=["tools"])
+async def invoke_tool(tool_name: str, request: ToolInvokeRequest) -> dict[str, object]:
+    try:
+        return tool_registry.invoke(tool_name, request.arguments)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/v1/supervisor/execute", tags=["agents"])
+async def supervisor_execute(request: SupervisorExecutionRequest) -> dict[str, object]:
+    try:
+        graph = build_supervisor_graph(tool_registry)
+        result = graph.invoke({
+            "tool_name": request.tool_name,
+            "arguments": request.arguments,
+        })
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return result
 
 
 @app.post("/v1/models/ollama/generate", tags=["models"])

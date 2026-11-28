@@ -1,84 +1,79 @@
 # JARVIS 2030
 
-A hybrid, local-first, cloud-assisted and distributed personal AI platform. JARVIS owns orchestration, identity, permissions, memory lifecycle, tool registry and verification. External projects are isolated capability providers—not the system's source of truth.
+A hybrid, local-first, cloud-assisted and distributed personal AI platform. JARVIS owns orchestration, identity, permissions, memory lifecycle, tool registry and verification. External projects are isolated capability providers—not independent supervisors.
 
-> **Status:** Foundation / early development. Selected upstream source repositories are pinned as Git submodules; agent execution is not yet fully integrated. This is not a finished autonomous agent or AGI system.
+> **Status:** Integrated control-plane foundation. LangGraph executes policy-gated workflows and the MCP SDK exposes the same registered read-only tools. OpenHands, Browser Use and voice source are vendored but their runtime workers are not yet enabled. This is not a finished autonomous agent or AGI system.
 
 ## Clone the complete workspace
 
 ```bash
-git clone --recurse-submodules https://github.com/TheAakashSingh/jarvis-2030.git
+git clone https://github.com/TheAakashSingh/jarvis-2030.git
 cd jarvis-2030
-git submodule status
 ```
 
-For an existing clone: `git submodule update --init --recursive`.
+All selected upstream source snapshots are vendored under `upstream/`. See [Vendored upstreams](VENDORED_UPSTREAMS.md) for exact revisions and licences. EricTechPro/Jarvis is AGPL-3.0 and remains isolated pending licence review.
 
-Pinned sources live under `upstream/`. See [Upstream lock](docs/UPSTREAM_LOCK.md) for exact revisions, licenses and boundaries. The EricTechPro/Jarvis AGPL-3.0 source is kept isolated as an optional reference; do not combine it into a distributed proprietary product without reviewing AGPL obligations.
+## Architecture
 
-## Design goals
-- Model- and provider-independent orchestration.
-- Local-first handling for private and lightweight workloads; cloud routing only under explicit policy.
-- Stateful task lifecycle: perceive → understand → plan → delegate → execute → verify → learn.
-- Persistent, provenance-aware memory.
-- Pluggable agents and tools using narrow contracts (MCP where suitable).
-- Human approval for privileged, destructive, financial and production actions.
-- Observable, testable and recoverable execution.
+- **JARVIS Core API:** control plane, policy evaluator, capability registry, memory and model routing.
+- **LangGraph:** stateful supervisor workflow engine; tool execution is delegated back to the JARVIS registry.
+- **MCP:** standard protocol adapter exposing only the JARVIS-approved tool registry.
+- **OpenHands:** planned isolated coding worker; no host shell or secrets are exposed.
+- **Browser Use:** planned dedicated browser worker; authenticated writes remain approval-gated.
+- **Voice:** openWakeWord + faster-whisper source is present; audio runtime and TTS are not enabled.
+- **Ollama:** optional local model runtime; not a source repository.
 
 ## Quick start
-Requirements: Python 3.11+ (3.12 recommended).
+
+Python 3.12 recommended (3.11 supported).
 
 ```bash
-python -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[dev]"
-cp .env.example .env
+pip install --upgrade pip
+pip install -e ".[dev,orchestration,mcp]"
+ruff check .
+pytest
 uvicorn jarvis_core.main:app --reload --app-dir services/core-api/src
 ```
 
 API: http://127.0.0.1:8000 · OpenAPI: http://127.0.0.1:8000/docs
+
+Optional MCP stdio server (in another terminal):
+```bash
+jarvis-mcp
+```
 
 Optional local model:
 ```bash
 ollama serve
 ollama pull qwen2.5:3b
 ```
-Call `POST /v1/models/ollama/generate`. Local memory is stored in `./data/jarvis.db`.
 
-## Current API
+## API
+
 - `GET /health` — liveness.
-- `GET /v1/system` — runtime capability status.
-- `GET /v1/tools` — currently registered tool list.
-- `GET /v1/tools/system.health` — allowlisted read-only CPU, memory, disk and platform snapshot.
-- `POST /v1/tasks` — accepts a goal for planning; does not dispatch agents.
-- `POST /v1/policy/evaluate` — evaluates the initial permission tier policy.
+- `GET /v1/system` — runtime stage.
+- `GET /v1/agents` — truthful agent/adapter readiness.
+- `GET /v1/tools` — registered tool schemas.
+- `POST /v1/tools/{tool_name}/invoke` — invoke a registered tool through policy.
+- `POST /v1/supervisor/execute` — run one explicitly selected tool through LangGraph and JARVIS policy.
+- `POST /v1/tasks` — accepts a goal for planning; does not dispatch coding/browser workers.
+- `POST /v1/policy/evaluate` — evaluate a permission proposal.
 - `POST /v1/models/ollama/generate` — local Ollama generation.
-- `POST /v1/memory` and `GET /v1/memory` — local SQLite memory write and text search.
+- `POST /v1/memory` and `GET /v1/memory` — local SQLite memory.
 
-## Upstream integration status
-| Project | Source | Runtime |
-|---|---|---|
-| EricTechPro/Jarvis | Pinned optional AGPL submodule | Isolated reference only |
-| OpenHands SDK | Pinned MIT submodule | Worker not wired |
-| Browser Use | Pinned MIT submodule | Worker not wired |
-| LangGraph | Pinned MIT submodule + optional adapter | Planning only |
-| MCP Python SDK | Pinned MIT submodule | Registry not wired |
-| openWakeWord | Pinned Apache-2.0 submodule | Voice not wired |
-| faster-whisper | Pinned MIT submodule | STT not wired |
-
-Ollama is a runtime, not a submodule. Playwright is consumed as a package/browser runtime rather than cloning its full source tree. See [Upstream adoption plan](docs/UPSTREAM_ADOPTION_PLAN.md).
-
-## Safety
-Permission tiers: T0 Observe, T1 Operate, T2 Modify, T3 Privileged, T4 Critical. The initial API exposes no arbitrary shell endpoint. Its policy evaluator is not yet a complete authorization system. Never run as root or expose directly to the public internet. See [Security](docs/SECURITY.md) and [Threat Model](docs/THREAT_MODEL.md).
-
-## Development
+Example supervisor request:
 ```bash
-pip install -e ".[dev]"
-ruff check .
-pytest
+curl -X POST http://127.0.0.1:8000/v1/supervisor/execute \
+  -H 'Content-Type: application/json' \
+  -d '{"tool_name":"system.health","arguments":{}}'
 ```
 
-See [Runbook](docs/RUNBOOK.md), [Architecture](docs/ARCHITECTURE.md), [Roadmap](docs/ROADMAP.md), [Integration status](docs/INTEGRATION_STATUS.md) and [Contributing](CONTRIBUTING.md).
+## Safety boundaries
 
-## Known limitations
-No production authentication, encrypted memory, semantic retrieval, durable task queue, MCP dispatch, OpenHands/Browser Use workers, desktop integration, voice pipeline, distributed agents or unrestricted computer control yet. These require separate implementation, approvals and testing.
+Only `system.health` and bounded `memory.search` are registered initially. No arbitrary shell, filesystem writes, browser actions, code execution or production deployment tool is exposed. The API binds to localhost by default; do not expose it publicly without authentication, authorization, TLS and audit hardening. The current policy is an initial local gate, not a production security system.
+
+## Integration status
+
+See [Integration Status](docs/INTEGRATION_STATUS.md), [Architecture](docs/ARCHITECTURE.md), [Security](docs/SECURITY.md), [Threat Model](docs/THREAT_MODEL.md) and [Roadmap](docs/ROADMAP.md).

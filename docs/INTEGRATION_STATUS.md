@@ -2,25 +2,35 @@
 
 Updated: 2026-11-28
 
-## Source acquisition
+## Integrated and wired
 
-Seven upstream repositories are pinned as Git submodules under `upstream/`. See [UPSTREAM_LOCK.md](UPSTREAM_LOCK.md) for exact commit IDs, URLs, license identifiers and roles. Submodules are source checkouts only; they are not automatically installed or running.
-
-| Component | Status | Notes |
+| Component | Status | Evidence |
 |---|---|---|
-| FastAPI control plane | Implemented (foundation) | Health, system, task acceptance and policy evaluation |
-| Read-only system health tool | Implemented (basic) | CPU, memory, root disk and platform snapshot via psutil |
-| Ollama adapter | Implemented (basic) | Non-streaming generation; requires local Ollama |
-| SQLite memory | Implemented (basic) | Provenance fields and text search; no embeddings/encryption |
-| LangGraph | Optional planning adapter | Upstream source pinned; graph does not dispatch tools |
-| OpenHands | Source pinned | Coding worker/Agent Server not wired |
-| Browser Use | Source pinned | Chrome/browser worker not wired |
-| MCP Python SDK | Source pinned | JARVIS MCP registry/client/server not wired |
-| EricTechPro/Jarvis | Optional AGPL source pinned | Isolated desktop reference; not merged into core |
-| openWakeWord | Source pinned | Wake-word runtime not wired |
-| faster-whisper | Source pinned | STT runtime not wired |
-| Desktop Tauri | Not integrated | Build JARVIS-owned shell after license/UX review |
-| Distributed agents | Planned | Identity, mTLS, leases and durable queue pending |
-| PostgreSQL/pgvector | Planned | SQLite is current local MVP store |
+| FastAPI control plane | Implemented | Health, system, agents, tools, policy and memory endpoints |
+| JARVIS capability registry | Implemented (T0 only) | Typed registry; every invocation evaluated by JARVIS policy |
+| System health | Integrated | Read-only CPU, memory, disk and platform tool |
+| Memory search | Integrated | Bounded SQLite text search registered as a read-only tool |
+| LangGraph | Integrated (bounded) | Supervisor graph invokes the JARVIS registry; it cannot bypass policy |
+| MCP Python SDK | Integrated (bounded) | Optional stdio server exposes the same two registered read-only tools |
+| Ollama | Basic adapter | Non-streaming generation endpoint; actual local inference still needs machine verification |
 
-Source pinned ≠ dependency installed ≠ adapter implemented ≠ runtime tested. We will report these separately.
+## Source vendored, runtime not enabled
+
+| Component | Status | Remaining work |
+|---|---|---|
+| OpenHands SDK | Worker disabled | Agent Server process, isolated ephemeral workspace, credentials policy, approval and result verification |
+| Browser Use | Worker disabled | Dedicated browser profile, domain allowlist, session isolation, screenshot/audit capture and write approval |
+| openWakeWord | Runtime disabled | Audio capture lifecycle, model selection/download, wake-word tuning and privacy controls |
+| faster-whisper | Runtime disabled | Model lifecycle, CPU benchmarking, transcription API and push-to-talk path |
+| EricTechPro/Jarvis | Isolated AGPL-3.0 reference | Separate licence review; do not merge into proprietary core without compliance review |
+
+## Not yet implemented
+
+- Persistent task/event lifecycle and durable queue.
+- Production authentication, per-user authorization and encrypted memory.
+- TTS and complete voice conversation loop.
+- Desktop shell, screen capture and computer-use permissions.
+- Distributed worker identity, mTLS, leases, heartbeats, cancellation and revocation.
+- Self-improvement pipeline with sandboxed evaluations and human-approved releases.
+
+Source vendored ≠ dependency installed ≠ adapter implemented ≠ runtime tested. CI verifies code contracts and tests, not the user's local microphone, Chrome profile, Ollama model or external worker deployment.

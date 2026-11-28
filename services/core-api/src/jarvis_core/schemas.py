@@ -27,3 +27,12 @@ class TaskRecord(BaseModel):
     status: TaskStatus = TaskStatus.ACCEPTED
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     note: str = "Accepted for planning; no tools have been executed."
+
+
+class ToolInvokeRequest(BaseModel):
+    arguments: dict[str, object] = Field(default_factory=dict)
+
+
+class SupervisorExecutionRequest(BaseModel):
+    tool_name: str = Field(min_length=1, max_length=100)
+    arguments: dict[str, object] = Field(default_factory=dict)

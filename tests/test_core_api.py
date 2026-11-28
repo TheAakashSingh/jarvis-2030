@@ -11,10 +11,10 @@ def test_health() -> None:
     assert response.json()["status"] == "ok"
 
 
-def test_system_reports_read_only_execution_mode() -> None:
+def test_system_reports_policy_gated_execution_mode() -> None:
     response = client.get("/v1/system")
     assert response.status_code == 200
-    assert response.json()["execution"] == "read_only_tools_only"
+    assert response.json()["execution"] == "policy_gated_read_only_tools"
 
 
 def test_task_is_accepted_for_planning_without_execution() -> None:
@@ -29,3 +29,30 @@ def test_task_is_accepted_for_planning_without_execution() -> None:
 def test_empty_goal_is_rejected() -> None:
     response = client.post("/v1/tasks", json={"goal": ""})
     assert response.status_code == 422
+
+
+def test_tool_catalog_and_read_only_invocation() -> None:
+    tools = client.get("/v1/tools")
+    assert tools.status_code == 200
+    assert {item["name"] for item in tools.json()["tools"]} == {
+        "system.health", "memory.search"
+    }
+    result = client.post("/v1/tools/system.health/invoke", json={"arguments": {}})
+    assert result.status_code == 200
+    assert result.json()["policy"]["allowed"] is True
+
+
+def test_unregistered_tool_is_rejected() -> None:
+    result = client.post(
+        "/v1/tools/shell.exec/invoke",
+        json={"arguments": {"command": "whoami"}},
+    )
+    assert result.status_code == 404
+
+
+def test_agent_catalog_marks_unwired_workers_disabled() -> None:
+    result = client.get("/v1/agents")
+    assert result.status_code == 200
+    agents = {item["id"]: item for item in result.json()["agents"]}
+    assert agents["langgraph"]["status"] == "integrated"
+    assert agents["openhands"]["status"] == "source-vendored-worker-disabled"
