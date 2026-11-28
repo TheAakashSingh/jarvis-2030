@@ -11,10 +11,10 @@ def test_health() -> None:
     assert response.json()["status"] == "ok"
 
 
-def test_system_reports_execution_disabled() -> None:
+def test_system_reports_read_only_execution_mode() -> None:
     response = client.get("/v1/system")
     assert response.status_code == 200
-    assert response.json()["execution"] == "disabled"
+    assert response.json()["execution"] == "read_only_tools_only"
 
 
 def test_task_is_accepted_for_planning_without_execution() -> None:
