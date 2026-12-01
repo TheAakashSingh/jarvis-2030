@@ -1,19 +1,38 @@
 # Contributing
 
-## Principles
-- Keep the control plane small and policy-driven.
-- Add capabilities behind typed interfaces.
-- Prefer small, reviewable changes.
-- Include tests for success, invalid input, timeout and failure paths.
-- Do not commit credentials, private user data, generated memory or local model files.
-- Never add unrestricted shell or production-write access to the API.
+Thanks for helping out. Bug reports, ideas and pull requests are all welcome.
 
-## Local checks
+## Setup
+
+With Rust, Node.js 22+, the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) and, on macOS,
+the Xcode Command Line Tools installed:
+
 ```bash
-pip install -e ".[dev]"
-ruff check .
-pytest
+git clone https://github.com/aakashsingh1-bit/jarvis.git
+cd jarvis/tauri
+(cd sidecar && npm ci && npm test)
+./build.sh dev        # debug build
+./build.sh            # release bundle for this OS
 ```
 
-## Pull requests
-Describe the problem, design, permission implications, data flows, test evidence, operational impact and rollback plan. New integrations must include an entry in `docs/INTEGRATIONS.md` and a license/security review.
+On Windows, run these in **Git Bash** (it comes with [Git for Windows](https://git-scm.com/download/win)), not PowerShell or
+Command Prompt: `build.sh` is a Bash script, and Windows PowerShell 5 doesn't accept `&&`.
+
+## Before you open a pull request
+
+- Run `npm test` in `tauri/sidecar`.
+- Run `shellcheck` on any shell script you changed.
+- Write commit subjects and the pull request title as `<emoji> [type] scope: subject` (see the Commits section of
+  [AGENTS.md](AGENTS.md)); `git config core.hooksPath .githooks` checks them for you.
+- Keep CI (`.github/workflows/ci.yml`) green.
+- Keep pull requests small and focused on one thing.
+
+## The safety rule
+
+Every tool that touches files, commands, URLs or other apps goes through
+`tauri/sidecar/safety.mjs`. Add a test case in `tauri/sidecar/test/safety.test.mjs` with
+every rule change.
+
+## Security problems
+
+Please don't open a public issue. Report them as described in [SECURITY.md](SECURITY.md).

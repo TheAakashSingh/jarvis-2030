@@ -1,97 +1,146 @@
-# JARVIS 2030
+<div align="center">
 
-A hybrid, local-first, cloud-assisted and distributed personal AI platform. JARVIS owns orchestration, identity, permissions, approvals, memory lifecycle, tool registry, audit and verification. External projects are isolated capability providers—not independent supervisors.
+<img src="docs/art/jarvis-orb.gif" width="180" alt="JARVIS, a glowing orb of light that ripples as it speaks">
 
-> **Status:** Audited control-plane foundation with mandatory authenticated API access, authenticated one-time approvals, registry-enforced approval consumption for sensitive capability tiers, and a persisted local emergency stop. Only read-only capabilities are registered in production today; sensitive execution is covered by registry tests, not enabled tools. Worker dispatch, desktop control, distributed execution and production hardening remain incomplete. This is not a finished autonomous agent or AGI system.
+<h1>Jarvis</h1>
 
-## Quick start (Gemini or local Ollama)
+<p><strong>Talk to your computer like Jarvis.</strong></p>
+
+<p>It sees your screen, points, draws, clicks and calls tools, all grounded in your second brain.</p>
+
+<p>
+<img alt="Platforms" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-desktop-1f883d?style=flat-square">
+<img alt="Models" src="https://img.shields.io/badge/Gemini%20%C2%B7%20Claude%20%C2%B7%20ChatGPT%20%C2%B7%20local-models-d97757?style=flat-square">
+<img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0-0969da?style=flat-square">
+</p>
+
+<p>⭐ Star it</p>
+
+<p>🎤 DevFest Vancouver 2026 talk: <a href="slides/Gemini%20Live%20Agents.pdf"><strong>Gemini Live Agents slides (PDF)</strong></a> · <a href="slides/">deck folder</a></p>
+
+<p><a href="#install">Install</a> · <a href="#how-it-works">How it works</a> · <a href="#second-brain">Second brain</a> · <a href="#models">Models</a> · <a href="#safety">Safety</a></p>
+
+</div>
+
+## Install
+
+macOS and Linux:
 
 ```bash
-scripts/setup.sh      # venv, deps, .env with fresh tokens; asks for your Gemini API key (hidden)
-scripts/start.sh      # http://127.0.0.1:8000, sign in with JARVIS_ADMIN_TOKEN from .env
+curl -fsSL https://raw.githubusercontent.com/aakashsingh1-bit/jarvis/main/get.sh | bash
 ```
 
-With `JARVIS_MODEL_PROVIDER=gemini` chat prompts and context are sent to Google; leave it on
-`ollama` to stay fully local. Never commit `.env`.
+Windows (PowerShell):
 
-## Locked product architecture
+```powershell
+curl.exe -fsSL https://raw.githubusercontent.com/aakashsingh1-bit/jarvis/main/get.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command -
+```
 
-Complete eight-phase scope; hybrid local + cloud + remote-worker infrastructure; desktop and web interfaces; safe allowlisted actions may run automatically while sensitive actions require scoped human approval. See [Final Architecture](docs/FINAL_ARCHITECTURE.md).
-
-## Clone and install
+Build from source instead:
 
 ```bash
-git clone https://github.com/TheAakashSingh/jarvis-2030.git
-cd jarvis-2030
-python3.12 -m venv .venv
-source .venv/bin/activate
-pip install --upgrade pip
-pip install -e ".[dev,orchestration,mcp,storage]"
-scripts/verify.sh   # ruff, mypy, tests with coverage floor, pip-audit
-
-# Authentication is mandatory; the API will not start without these.
-export JARVIS_API_TOKEN="$(openssl rand -hex 32)"
-export JARVIS_ADMIN_TOKEN="$(openssl rand -hex 32)"
-uvicorn jarvis_core.main:app --reload --app-dir services/core-api/src
+git clone https://github.com/aakashsingh1-bit/jarvis.git
+cd jarvis/tauri
+(cd sidecar && npm ci && npm test)
+./build.sh
 ```
 
-Python 3.12 is recommended; CI covers 3.11 and 3.12, a live PostgreSQL migration/persistence integration job, and a Docker image build.
+- Needs Rust, Node.js 22+, [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 
-## Authentication and local dashboard
+## How it works
 
-- Authentication is **mandatory** ([ADR 0002](docs/adr/0002-mandatory-authentication-and-principals.md)): the API refuses to start without `JARVIS_API_TOKEN` (>= 32 characters). There is no open loopback mode.
-- Every `/v1/*` route requires `Authorization: Bearer <JARVIS_API_TOKEN>`. Only `/health` is public.
-- Approvals, emergency stop and worker routes additionally require the separate `JARVIS_ADMIN_TOKEN` (also >= 32 characters and different from the API token).
-- Audit events record the configured `JARVIS_API_PRINCIPAL` / `JARVIS_ADMIN_PRINCIPAL`.
-- Failed logins, request rates and body sizes are limited (see `.env.example`).
-- The web dashboard prompts for the API token after a 401 and keeps it in tab-scoped `sessionStorage`; closing the tab clears it.
-- Generate tokens locally with `openssl rand -hex 32`. Never commit them or put them in frontend source.
-- Do not expose the service publicly until TLS, secret management, a deployment proxy policy and a full security review are complete.
+```md
+# how-it-works.md
 
-## Architecture
+1. Hold ⌃ + ⌥ and talk
+2. Jarvis reads your notes
+3. It answers out loud
+4. It points, draws or clicks
+```
 
-- **JARVIS Core API:** control plane, policy evaluator, capability registry, durable task lifecycle, memory and audit.
-- **Web interface:** local dashboard for task intake, status, registered tools and memory search/creation.
-- **LangGraph:** stateful workflow engine; every tool call returns through JARVIS policy.
-- **MCP:** standard protocol adapter exposing only JARVIS-registered capabilities.
-- **Approval store:** token-authenticated issuance and consumption (`JARVIS_ADMIN_TOKEN`), one-time expiry-bound records tied to the exact action proposal, including canonical invocation arguments.
-- **Emergency stop:** authenticated `GET/POST/DELETE /v1/emergency-stop` controls a persisted local stop marker; it blocks non-observe capability execution.
-- **Audit log:** local append-only, hash-chained task and tool events; integrity can be checked with `GET /v1/audit/verify`.
-- **Memory:** SQLite local mode by default; optional SQLAlchemy PostgreSQL backend selected with `JARVIS_DATABASE_URL`.
-- **Workers:** with `JARVIS_SANDBOX_ENABLED=true` and the images from `scripts/build-workers.sh`, JARVIS can run tests in a disposable no-network container (`code.run`), apply the reviewed diff (`code.apply_diff`), commit and push `jarvis/*` branches, and read or submit allowlisted web pages through an isolated browser behind an allowlisting proxy. Every step needs an exact approval and leaves sealed evidence ([ADR 0009](docs/adr/0009-sandboxed-workers.md)). Path-confined `filesystem.list/read` are always available. OpenHands and Browser Use agent loops are not wired.
-- **Voice:** push-to-talk and optional wake-word capture from the dashboard, energy VAD endpointing, streaming faster-whisper transcription with partials, Piper spoken replies with barge-in, and a visible mic indicator. Audio stays in memory only and is discarded when the utterance ends ([ADR 0008](docs/adr/0008-voice-pipeline-and-privacy.md)).
-- **Ollama:** optional local model runtime; runtime availability must be checked on the host.
+<p align="center"><img src="docs/art/jarvis-shows-you-how.gif" width="49%" alt="Jarvis rings the button to click"> <img src="docs/art/jarvis-explains.gif" width="49%" alt="Jarvis sketches an answer on screen"></p>
 
-## API
+## Second brain
 
-- `GET /health` — liveness.
-- `GET /v1/system` — runtime stage.
-- `GET /v1/audit/verify` — verify local audit-chain integrity.
-- `GET /v1/agents` — adapter readiness.
-- `GET /v1/tools` — registered tool schemas.
-- `POST /v1/tools/{tool_name}/invoke` — policy-gated capability invocation.
-- `POST /v1/supervisor/execute` — one explicit tool through LangGraph and JARVIS policy.
-- `POST /v1/tasks` — durable task intake into a SQLite-backed single-node queue.
-- `GET /v1/tasks` and `GET /v1/tasks/{id}` — list and retrieve persisted tasks.
-- `POST /v1/tasks/{id}/cancel` — revoke queued or running task leases.
-- `POST /v1/worker/claim` — admin-authenticated worker claims one queued task.
-- `POST /v1/worker/{id}/heartbeat` — renew a lease and record one bounded progress step.
-- `POST /v1/worker/{id}/complete` and `/fail` — finish a task while holding its valid lease.
-- `POST /v1/session/login`, `GET /v1/session`, `POST /v1/session/logout` — browser session (HttpOnly cookie + CSRF token). The dashboard at `/` has screens for chat, tasks, approvals, tools, memory, workers, audit, settings and emergency stop.
-- `GET /v1/audit/events`, `GET /v1/workers`, `GET /v1/settings` — read-only data for those screens.
-- `POST /v1/plans/preview` — typed plan with tiers and approval needs; creates nothing.
-- `GET /v1/tasks/{id}/plan`, `/events`, `/stream` (SSE), `/pending-approval` — plan, history, live progress.
-- `POST /v1/tasks/{id}/steps/{step}/approve|reject` and `POST /v1/tasks/{id}/requeue` — admin only.
-- `POST /v1/conversations`, `GET /v1/conversations/{id}`, `POST .../messages` (labelled context), `GET .../context` (inspect), `DELETE .../messages` (clear), `POST .../chat/stream` (SSE chat).
-- `GET /v1/models/health` — local model provider reachability.
-- `GET /v1/evidence`, `GET /v1/evidence/{id}` (re-verifies hashes), `GET /v1/evidence/{id}/files/{name}` (served inert), `GET /v1/sandbox/status`.
-- `POST /v1/policy/evaluate` — evaluate a permission proposal.
-- `POST /v1/models/ollama/generate` — local Ollama generation.
-- `POST /v1/voice/transcribe` — bounded 16 kHz mono PCM WAV transcription.
-- `GET /v1/voice/status`, `POST /v1/voice/sessions` (`push_to_talk` or `wake_word`), `POST .../{id}/audio` (raw PCM16 chunks, returns VAD events and partial text), `POST .../{id}/finish`, `DELETE .../{id}` — streaming speech input.
-- `POST /v1/voice/speak` (SSE, one PCM chunk per sentence) and `POST /v1/voice/speak/cancel` — spoken replies.
-- `POST /v1/memory`, `GET /v1/memory`, `DELETE /v1/memory/{id}`, `GET /v1/memory/{id}/verify-deleted`, `GET /v1/memory/semantic` (gated) — memory with provenance, retention and verified deletion; `GET /v1/memory/{id}/reveal` and `POST /v1/memory/purge` are admin only; `jarvis-memory` CLI handles backup/restore.
+Your notes folder is the memory.
 
-Task intake supports idempotency keys. Tasks follow a validated state machine with durable event history. The runtime (`JARVIS_LOCAL_WORKER_ENABLED=true` for the embedded worker, or `jarvis-worker`) plans with a rule-based or validated Ollama planner, enforces deadline/runtime/step budgets, stops at approval gates for exact actions, retries read-only steps with backoff, recovers after restarts, and only marks a task succeeded after its acceptance checks pass. The queue is SQLite-backed and single-node; per-worker credentials, mTLS, a PostgreSQL queue and sandboxed browser/coding workers remain future work. See [ADR 0005](docs/adr/0005-task-runtime-and-conversation-boundaries.md) and [Traceability](docs/TRACEABILITY.md) for what is and is not done.
+```
+your-notes/
+├── AGENTS.md
+├── _context/
+│   └── index.md
+├── _raw/
+├── _research/
+├── projects/
+│   └── index.md
+└── .agents/
+```
 
-See [Integration Status](docs/INTEGRATION_STATUS.md), [Security](docs/SECURITY.md), [Threat Model](docs/THREAT_MODEL.md), [Upstream Adoption Plan](docs/UPSTREAM_ADOPTION_PLAN.md) and [Roadmap](docs/ROADMAP.md).
+```md
+# AGENTS.md
+
+- Read _context first
+- Cite _raw, never edit it
+- Put outputs in _research
+```
+
+- Every chat starts with your `AGENTS.md`
+
+## Shortcuts
+
+```md
+# shortcuts.md
+
+talk       ⌃ + ⌥        Ctrl + Alt
+highlight  ⌃ + ⌘        (Mac: hold and circle)
+type       ⌥ + ⌘        Ctrl + Shift
+show       ⌃ + ⌥ + S    Ctrl + Shift + S
+```
+
+## Models
+
+```md
+# models.md
+
+- Gemini    free key, AI Studio
+- Claude    subscription
+- ChatGPT   subscription
+- Local     Ollama, LM Studio
+```
+
+- Free Gemini key: [AI Studio](https://aistudio.google.com/apikey)
+- Local models need vision, tool calls, **32k+ context**
+
+## Safety
+
+Risky things start off. Defaults:
+
+```jsonc
+// Change them in the panel. Fixed rules can't be turned off.
+{
+  "allowActions": false, // file edits, commands, app control
+  "skipAllow":    false, // risky steps ask you first
+  "rawReadOnly":  true,  // fixed: _raw is never written
+  "telemetry":    false  // fixed: nothing goes to the developer
+}
+```
+
+- Data goes only to the model you pick ([PRIVACY.md](PRIVACY.md))
+
+## Settings
+
+- Starter to copy into `~/Jarvis/Data/settings.json` (keys stay in the keychain): [Classic](docs/settings.classic.example.json)
+
+---
+
+## Credits
+
+- Based on [Roamies](https://github.com/KenKaiii/Roamies) by Ken Kai
+- Agent: Ken Kai's [gg-framework](https://github.com/KenKaiii/gg-framework)
+- Modified by Eric Tech, 2026-11-22: renamed, second brain, updater off
+- License: [AGPL-3.0](LICENSE). Share source if you ship changes
+- Other licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+
+<sub>Art by Ken Kai. Not affiliated with Marvel, Disney or Valve. [Takedown request](https://github.com/aakashsingh1-bit/jarvis/issues)</sub>
+
+<p align="center"><sub>Made by Aakash</sub></p>

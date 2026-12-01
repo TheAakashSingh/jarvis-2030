@@ -1,0 +1,9 @@
+{
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "voice": true,
+  "replies": "voice",
+  "tts": "fish",
+  "allowActions": false,
+  "secondBrain": { "root": "~/Notes" }
+}

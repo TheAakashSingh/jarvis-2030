@@ -1,15 +1,10 @@
-JARVIS 2030
+JARVIS
 Copyright (C) 2026 Aakash
 
 This project is licensed under the GNU Affero General Public License v3.0 (see LICENSE).
 
-Third-party components keep their own copyright notices and licences:
+It is based on EricTechPro/jarvis (https://github.com/EricTechPro/jarvis), AGPL-3.0,
+Copyright EricTechPro contributors. Its copyright notices and attribution are kept,
+and the changes made here are Copyright (C) 2026 Aakash.
 
-- upstream/desktop/erictechpro-jarvis (EricTechPro/jarvis), AGPL-3.0, Copyright EricTechPro contributors.
-  Its LICENSE, THIRD_PARTY_NOTICES.md, and other notices are preserved unchanged.
-- upstream/agents/openhands-sdk, MIT, Copyright (c) OpenHands contributors.
-- upstream/browser/browser-use, MIT, Copyright (c) Gregor Zunic.
-- upstream/orchestration/langgraph, MIT, Copyright (c) LangChain, Inc.
-- upstream/protocols/mcp-python-sdk, MIT, Copyright (c) Anthropic, PBC.
-- upstream/voice/faster-whisper, MIT, Copyright (c) SYSTRAN.
-- upstream/voice/openwakeword, Apache-2.0, Copyright (c) the openWakeWord authors.
+Third-party components keep their own copyright notices and licences (see THIRD_PARTY_NOTICES.md).
