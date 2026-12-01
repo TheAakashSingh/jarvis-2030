@@ -8,7 +8,7 @@ const read = (p) => fs.readFileSync(new URL(p, root), 'utf8');
 const WOFF = 'onboarding/fonts/readex-pro-arabic.woff2';
 assert.ok(fs.statSync(new URL(WOFF, root)).size > 10_000, 'the Arabic font file is bundled');
 assert.ok(fs.statSync(new URL('onboarding/fonts/OFL-ReadexPro.txt', root)).size > 1000, 'with its licence text');
-assert.match(fs.readFileSync(new URL('../THIRD_PARTY_NOTICES.md', root), 'utf8'), /Readex Pro/, 'and its credit');
+assert.match(fs.readFileSync(new URL('THIRD_PARTY_NOTICES.md', root), 'utf8'), /Readex Pro/, 'and its credit');
 
 for (const [file, url] of [['desktop.html', 'onboarding/fonts/readex-pro-arabic.woff2'], ['onboarding/onboarding.css', 'fonts/readex-pro-arabic.woff2']]) {
   const css = read(file);

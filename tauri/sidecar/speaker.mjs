@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_VOICE, FISH_MODELS, FREE_MODEL, FishVoice, RATE, fishAccount } from './fish.mjs';
+import { ELEVEN_DEFAULT_VOICE, ELEVEN_MODELS, ELEVEN_RATE, ElevenVoice, elevenAccount } from './elevenlabs.mjs';
 import { StudioVoice, studioStatus } from './voicestudio.mjs';
 import { cueFeel } from './speech.mjs';
 
@@ -25,6 +26,7 @@ import { cueFeel } from './speech.mjs';
 // (a service with many voices to try out would otherwise make beats for each one passed over).
 export const PROVIDERS = {
   fish: { id: 'fish', name: 'Fish Audio', Voice: FishVoice, account: fishAccount, models: FISH_MODELS, freeModel: FREE_MODEL, rate: RATE, defaultVoice: DEFAULT_VOICE },
+  elevenlabs: { id: 'elevenlabs', name: 'ElevenLabs', Voice: ElevenVoice, account: elevenAccount, models: ELEVEN_MODELS, rate: ELEVEN_RATE, defaultVoice: ELEVEN_DEFAULT_VOICE },
 };
 
 // Silence trimmed from both ends (a little kept), so a beat starts the moment it plays.
@@ -72,7 +74,7 @@ export function bundledBeats(dir = path.join(path.dirname(fileURLToPath(import.m
 }
 
 // What the overlay says when a reply's voice fails (onProblem's argument): the service's own reason when there is one.
-export const voiceWhy = (message) => String(message ?? '').replace(/^(Fish Audio|VoiceStudio):\s*/, '').replace(/[.\s]+$/, '');
+export const voiceWhy = (message) => String(message ?? '').replace(/^(Fish Audio|ElevenLabs|VoiceStudio):\s*/, '').replace(/[.\s]+$/, '');
 export function voiceProblemText(what, name) {
   if (what === 'key') return `My ${name} key isn't working, so replies are text for now.`;
   const why = typeof what === 'string' ? voiceWhy(what) : '';

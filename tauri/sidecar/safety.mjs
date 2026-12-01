@@ -11,6 +11,24 @@ const isAbs = (p) => p.startsWith('/') || /^[a-z]:\//i.test(p);
 export const SAFE = 'safe', ASK = 'ask', BLOCK = 'block';
 const verdict = (level, reason = '') => ({ level, reason });
 
+// Your own rules, from ~/Jarvis/Data/rules.json (loadExtraRules). They only tighten: a folder or program listed here is
+// blocked on top of the built-in rules, and nothing here can unblock what the built-in rules block.
+let extra = { folders: [], programs: [] };
+const cleanList = (xs, max) => (Array.isArray(xs) ? xs : []).filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim()).slice(0, max);
+/** Sets the extra rules: { blockFolders: [paths], blockPrograms: [command names] }. Anything else is ignored. */
+export function setExtraRules(rules = {}) {
+  extra = { folders: cleanList(rules?.blockFolders, 200), programs: cleanList(rules?.blockPrograms, 200).map((x) => x.toLowerCase()) };
+}
+/** Reads rules.json (missing or broken: no extra rules, and a note in the log). Returns whether it was used. */
+export function loadExtraRules(file, { read = fs.readFileSync, log = (m) => console.error(`[rules] ${m}`) } = {}) {
+  let text;
+  try { text = read(file, 'utf8'); } catch { setExtraRules({}); return false; }
+  try { setExtraRules(JSON.parse(text)); return true; } catch (e) { log(`rules.json is not valid JSON, so it's ignored: ${e.message}`); setExtraRules({}); return false; }
+}
+export const extraRules = () => ({ blockFolders: [...extra.folders], blockPrograms: [...extra.programs] });
+// Whether `abs` is one of the user's blocked folders (or inside one), where the path really leads counts too.
+const inExtraFolders = (abs, home) => { const all = bothOf(abs); return extra.folders.some((f) => { const o = norm(f, home); return all.some((a) => a === o || a.startsWith(o + '/')); }); };
+
 // Secrets: keys, tokens, passwords, browser cookies and the keychain. Never read, never sent anywhere.
 const SECRET = [
   /(^|\/)\.ssh(\/|$)/, /(^|\/)\.gnupg(\/|$)/, /(^|\/)\.aws(\/|$)/, /(^|\/)\.azure(\/|$)/, /(^|\/)\.kube\/config$/,
@@ -107,6 +125,7 @@ export function checkRead(p, home, { recursive = false } = {}) {
   const abs = norm(p, home), all = bothOf(abs), hit = (list) => all.some((a) => list.some((re) => re.test(rel(a, home)) || re.test(a)));
   if (hit(SECRET)) return { ...verdict(BLOCK, `${p} holds passwords or keys, so I never read it.`), path: abs };
   if (hit(PRIVATE)) return { ...verdict(BLOCK, `${p} is another app's private data. Reading it sets off macOS privacy prompts.`), path: abs };
+  if (inExtraFolders(abs, home)) return { ...verdict(BLOCK, `${p} is in a folder you blocked in rules.json.`), path: abs };
   if (recursive && (abs === home || abs === '/' || /^[a-z]:$/i.test(abs) || abs === path.join(home, 'Library') || abs === path.join(home, 'AppData') || /^(\/Users|\/Volumes|\/home|[a-z]:\/Users)$/i.test(abs))) {
     return { ...verdict(BLOCK, `Searching all of ${p} reaches into other apps' data and sets off macOS privacy prompts. Pick a specific folder, or use Spotlight (mdfind) to find files by name.`), path: abs };
   }
@@ -133,6 +152,7 @@ export function checkWrite(p, home, { exists = false, own = null, readOnly = [] 
   home = slash(home);
   const abs = norm(p, home), r = rel(abs, home), all = bothOf(abs);
   if (inReadOnly(abs, home, readOnly)) return { ...verdict(BLOCK, READ_ONLY_REASON), path: abs };
+  if (inExtraFolders(abs, home)) return { ...verdict(BLOCK, `${p} is in a folder you blocked in rules.json, so I won't write to it.`), path: abs };
   if (all.some((a) => [...SECRET, ...NO_WRITE].some((re) => re.test(rel(a, home)) || re.test(a)))) {
     return { ...verdict(BLOCK, `${p} is a protected file (keys, settings, startup scripts or an app), so I won't write to it.`), path: abs };
   }
@@ -292,6 +312,7 @@ function checkSimple(text, pipeIn, home, cwd = home, opts = {}) {
   const joined = args.join(' ');
   if (!name) return verdict(SAFE);
   if (BLOCKED_PROGRAMS[name]) return verdict(BLOCK, `\`${name}\` ${BLOCKED_PROGRAMS[name]}.`);
+  if (extra.programs.includes(name)) return verdict(BLOCK, `\`${name}\` is one you blocked in rules.json.`);
   // A command that may change things never names a path in a read-only folder (rm, mv, touch, sed -i, find -delete…).
   // Only the looking ones pass (cat, ls, grep), and cp, ditto, rsync and ln may still read from there: their last
   // path is the one they write.

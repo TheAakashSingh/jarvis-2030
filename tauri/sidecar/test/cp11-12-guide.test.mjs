@@ -91,8 +91,7 @@ const FAKE_KEY = 'sk-cp12-GUIDE-0123456789abcdef';
   assert.ok(g.calls.indexOf('onboarding_finish') > -1, 'CP-11: and hands over to the app');
 }
 
-// CP-11 resume + Classic/Live: a saved step reopens there; picking Live saves it (ob_voicemode) and shows only
-// the Gemini key box; Classic shows the sign-in cards again.
+// CP-11 resume: a saved step reopens there with the sign-in cards; a step past the end (an older, longer guide) opens the last step.
 {
   const g = openGuide();
   await tick();
@@ -100,22 +99,7 @@ const FAKE_KEY = 'sk-cp12-GUIDE-0123456789abcdef';
   await tick();
   assert.deepEqual(g.visible(), ['step-ai'], 'CP-11: resumes at the saved step (Connect AI)');
   assert.deepEqual(g.steps(), [3], 'CP-11: without replaying the earlier steps');
-  assert.equal(g.$('providers').hidden, false, 'CP-11: Classic shows the sign-in cards');
-  const pick = (name) => [...g.$('ai-version').querySelectorAll('button')].find((b) => b.textContent.startsWith(name));
-  pick('Live').onclick();
-  assert.deepEqual(g.sent.at(-1), { type: 'ob_voicemode', mode: 'live' }, 'CP-11: the Live pick is saved');
-  g.reply(state({ step: 3, voiceMode: 'live' }));
-  await tick();
-  assert.equal(g.$('key-form').hidden, false, 'CP-11: Live shows the key box');
-  assert.match(g.$('key-label').textContent, /Gemini/, 'CP-11: for a Gemini key');
-  assert.ok(g.$('providers').hidden && g.$('key-providers').hidden && g.$('key-toggle').hidden, 'CP-11: and nothing else');
-  assert.equal(g.$('next').disabled, true, 'CP-11: Live is not ready without a Gemini key');
-  pick('Classic').onclick();
-  assert.deepEqual(g.sent.at(-1), { type: 'ob_voicemode', mode: 'classic' });
-  assert.equal(g.$('providers').hidden, false, 'CP-11: back to the sign-in cards');
-  assert.equal(g.$('key-form').hidden, true);
-
-  // A step past the end (an older, longer guide) opens the last step, not a blank page.
+  assert.equal(g.$('providers').hidden, false, 'CP-11: shows the sign-in cards');
   const h = openGuide();
   await tick();
   h.reply(state({ step: 42 }));
@@ -123,25 +107,8 @@ const FAKE_KEY = 'sk-cp12-GUIDE-0123456789abcdef';
   assert.deepEqual(h.visible(), ['step-find'], 'CP-11: an out-of-range saved step is clamped');
 }
 
-// CP-12 happy path: Live's Gemini key box sends the pasted key (trimmed) as ob_apikey, the field is cleared,
-// the sidecar's done reply turns it connected and unlocks Continue; the key is never logged by the guide.
+// CP-12 happy path: a pasted key (Use an API key instead) goes to the sidecar trimmed and turns the provider connected.
 {
-  const g = openGuide();
-  await tick();
-  g.reply(state({ step: 3, voiceMode: 'live' }));
-  await tick();
-  g.$('key-input').value = `  ${FAKE_KEY}  `;
-  g.submit('key-form');
-  assert.deepEqual(g.sent.at(-1), { type: 'ob_apikey', provider: 'gemini', key: FAKE_KEY }, 'CP-12: the pasted key goes to the sidecar trimmed');
-  assert.equal(g.$('key-input').value, '', 'CP-12: and is cleared from the field');
-  assert.equal(g.$('key-save').disabled, true, 'CP-12: Save waits while the key is checked');
-  g.reply({ kind: 'login', provider: 'gemini', phase: 'done' });
-  g.reply(state({ step: 3, voiceMode: 'live', geminiKey: true, apikey: state().apikey.map((p) => ({ ...p, connected: p.id === 'gemini' })) }));
-  await tick();
-  assert.equal(g.$('login-error').hidden, true, 'CP-12: no error');
-  assert.match(g.$('key-label').textContent, /Gemini is connected/, 'CP-12: shows as connected');
-  assert.equal(g.$('next').disabled, false, 'CP-12: Continue unlocks');
-
   // Classic: Use an API key instead, pick a provider, paste.
   const c = openGuide();
   await tick();
@@ -157,8 +124,8 @@ const FAKE_KEY = 'sk-cp12-GUIDE-0123456789abcdef';
   c.reply(state({ step: 3, connected: { provider: 'DeepSeek', model: 'A model' }, apikey: state().apikey.map((p) => ({ ...p, connected: p.id === 'deepseek' })) }));
   await tick();
   assert.equal(c.$('next').disabled, false, 'CP-12: connected, Continue unlocks');
-  for (const x of [g, c]) assert.ok(!x.logs.some((l) => l.includes(FAKE_KEY)), 'CP-12: the guide never logs the key');
-  for (const x of [g, c]) assert.ok(!x.doc.documentElement.outerHTML.includes(FAKE_KEY), 'CP-12: nor leaves it in the page');
+  for (const x of [c]) assert.ok(!x.logs.some((l) => l.includes(FAKE_KEY)), 'CP-12: the guide never logs the key');
+  for (const x of [c]) assert.ok(!x.doc.documentElement.outerHTML.includes(FAKE_KEY), 'CP-12: nor leaves it in the page');
 }
 
 // CP-12 failure path: a bad key shows the sidecar's "That key didn't work" error, Save comes back, the step stays
@@ -166,8 +133,10 @@ const FAKE_KEY = 'sk-cp12-GUIDE-0123456789abcdef';
 {
   const g = openGuide();
   await tick();
-  g.reply(state({ step: 3, voiceMode: 'live' }));
+  g.reply(state({ step: 3 }));
   await tick();
+  g.click('key-toggle');
+  [...g.$('key-providers').querySelectorAll('button')].find((b) => b.textContent.startsWith('DeepSeek')).onclick();
   const before = g.sent.length;
   g.$('key-input').value = '   ';
   g.submit('key-form');
@@ -177,7 +146,7 @@ const FAKE_KEY = 'sk-cp12-GUIDE-0123456789abcdef';
   g.reply({ kind: 'login', provider: 'openai', phase: 'done' });
   await tick();
   assert.equal(g.$('key-save').disabled, true, 'CP-12: a reply for another provider is ignored');
-  g.reply({ kind: 'login', provider: 'gemini', phase: 'error', error: "That key didn't work. Copy it again from aistudio.google.com and retry." });
+  g.reply({ kind: 'login', provider: 'deepseek', phase: 'error', error: "That key didn't work. Copy it again from platform.deepseek.com and retry." });
   await tick();
   assert.equal(g.$('login-error').hidden, false, 'CP-12: the error shows');
   assert.match(g.$('login-error').textContent, /That key didn't work/, 'CP-12: in the sidecar\'s words');

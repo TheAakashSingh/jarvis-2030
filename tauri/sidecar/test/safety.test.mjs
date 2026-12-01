@@ -1,6 +1,6 @@
 // The safety rules: what runs on its own, what needs a yes, what never runs. Run: npm test
 import assert from 'node:assert/strict';
-import { ASK, BLOCK, SAFE, checkDrawAction, checkLink, checkOpen, checkRead, checkUrl, checkWrite, classifyCommand, isPrivateAddress, isYes, splitCommand } from '../safety.mjs';
+import { ASK, BLOCK, SAFE, checkDrawAction, checkLink, checkOpen, checkRead, checkUrl, checkWrite, classifyCommand, extraRules, isPrivateAddress, isYes, loadExtraRules, setExtraRules, splitCommand } from '../safety.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import nodePath from 'node:path';
@@ -379,6 +379,33 @@ cases('read-only loopholes', cmd, [
   for (const ip of ['8.8.8.8', '1.1.1.1', '2606:4700::1111', '151.101.1.69']) if (isPrivateAddress(ip)) failures.push(`isPrivateAddress: ${ip} should be public`);
   cases('urls by address', checkUrl, [['http://[::ffff:7f00:1]/', BLOCK], ['http://[::]/', BLOCK], ['http://100.64.0.1/', BLOCK], ['http://2130706433/', BLOCK], ['https://example.com/', SAFE]]);
 }
+
+// rules.json (your own blocks): tighten only. A listed folder or program is blocked; a broken file is ignored.
+{
+  const logs = [];
+  setExtraRules({ blockFolders: ['~/Taxes', '/Users/ken/Clients/'], blockPrograms: ['SSH', 42, ''] });
+  assert.deepEqual(extraRules(), { blockFolders: ['~/Taxes', '/Users/ken/Clients/'], blockPrograms: ['ssh'] }, 'only strings are kept, programs in lower case');
+  assert.equal(checkRead('~/Taxes/2026.pdf', HOME).level, BLOCK, 'a blocked folder is never read');
+  assert.equal(checkRead('~/Taxes', HOME).level, BLOCK, 'the folder itself too');
+  assert.equal(checkRead('~/Taxes2/notes.txt', HOME).level, SAFE, 'a folder with a longer name is not the same folder');
+  assert.equal(checkRead('~/Clients/acme.md', HOME).level, BLOCK, 'a trailing slash in the list is the same folder');
+  assert.equal(checkRead('~/Notes/acme.md', HOME).level, SAFE, 'other folders are left as they were');
+  assert.equal(checkWrite('~/Taxes/new.txt', HOME, { exists: false }).level, BLOCK, 'a blocked folder is never written');
+  assert.equal(classifyCommand('ssh -V', HOME).level, BLOCK, 'a blocked program never runs');
+  assert.equal(classifyCommand('ls ~/Notes', HOME).level, SAFE, 'other programs are unchanged');
+  // The built-in rules still hold whatever the file says: nothing in it can unblock .ssh.
+  setExtraRules({ blockFolders: [] });
+  assert.equal(checkRead('~/.ssh/id_rsa', HOME).level, BLOCK, 'the built-in secret rules are not touched by the file');
+  assert.equal(loadExtraRules('/nope/rules.json', { read: () => { throw new Error('ENOENT'); }, log: (m) => logs.push(m) }), false, 'missing file: no extra rules');
+  assert.equal(loadExtraRules('x', { read: () => '{ "blockFolders": [', log: (m) => logs.push(m) }), false, 'broken file: ignored');
+  assert.equal(logs.length, 1, 'a broken file is noted in the log');
+  assert.deepEqual(extraRules(), { blockFolders: [], blockPrograms: [] }, 'and nothing extra is in force');
+  assert.equal(loadExtraRules('x', { read: () => JSON.stringify({ blockPrograms: ['ssh'] }) }), true, 'a good file is used');
+  assert.equal(classifyCommand('ssh -V', HOME).level, BLOCK);
+  setExtraRules({});
+  console.log('safety (rules.json) tests: passed');
+}
+
 if (failures.length) { console.error(failures.join('\n')); process.exit(1); }
 console.log('safety loophole tests: passed');
 // One Allow covers the same kind of risky click: the kind is the risky word itself, so Delete and Send never share a yes.
