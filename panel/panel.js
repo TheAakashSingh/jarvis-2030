@@ -768,6 +768,16 @@
       ) : null,
     ];
   }
+  // The ElevenLabs voice: its ID from the voice library (ElevenLabs' own list needs a permission this key may not have).
+  function elevenVoiceRow(current) {
+    const input = el('input', { type: 'text', id: 'elevenlabs-voice', autocomplete: 'off', spellcheck: false, placeholder: 'Voice ID', 'aria-label': 'ElevenLabs voice ID', maxLength: 40 });
+    input.value = current ?? '';
+    const save = () => { const v = input.value.trim(); if (!v) return input.focus(); send({ type: 'panel_elevenvoice', voice: v }); };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+    return el('div', { className: 'setting' },
+      el('span', {}, 'ElevenLabs voice', el('small', { textContent: 'Paste the voice ID from your ElevenLabs voice library' })),
+      el('div', { className: 'keyform' }, el('span', { className: 'px field' }, input), btn('Save', save, { k: 'save:elevenvoice', aria: 'Save the ElevenLabs voice ID' })));
+  }
   const TTS_NAMES = { fish: 'Fish Audio', elevenlabs: 'ElevenLabs', voicestudio: 'VoiceStudio' };
   function speakingPage() {
     // The service that speaks, each with its own key: Fish Audio's voice is the look's and it has models to pick
@@ -800,7 +810,8 @@
           el('span', { className: 'row-btns' },
             link(ui.key === tts ? 'Cancel' : hasKey ? 'Change' : 'Add', () => toggleKey(tts), { k: `addkey:${tts}`, aria: hasKey ? `Change the ${T} key` : `Add a ${T} key` }),
             hasKey && ui.key !== tts ? armed('Remove', 'Confirm', `${tts}key-remove`, `${tts}key_remove`, `Remove the ${T} key`) : null)),
-        local ? null : keyForm(tts, T, (key) => send({ type: `panel_${tts}key`, key }))),
+        local ? null : keyForm(tts, T, (key) => send({ type: `panel_${tts}key`, key })),
+        tts === 'elevenlabs' ? elevenVoiceRow(state.elevenVoice) : null),
     ];
   }
   // Which mic I listen on (from #59, by overspend1): automatic (the system's default, or on a Mac the built-in mic while
@@ -945,8 +956,30 @@
     };
   }
   // What I may do, and when I start.
+  // The Google account (read-only calendar): the user's own OAuth client, pasted here, then signed in through the browser.
+  function googleRow() {
+    const id = el('input', { type: 'text', id: 'google-client-id', autocomplete: 'off', spellcheck: false, placeholder: 'Client ID (ends in .apps.googleusercontent.com)', 'aria-label': 'Google client ID', maxLength: 200 });
+    const secret = el('input', { type: 'password', id: 'google-client-secret', autocomplete: 'off', spellcheck: false, placeholder: 'Client secret', 'aria-label': 'Google client secret', maxLength: 200 });
+    id.value = state.googleClientId ?? '';
+    const save = () => {
+      const a = id.value.trim(), b = secret.value.trim();
+      if (!a || !b) return (a ? secret : id).focus();
+      send({ type: 'panel_google_setup', clientId: a, clientSecret: b });
+      secret.value = '';
+    };
+    secret.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+    return el('div', { className: 'setting' },
+      el('span', {}, 'Google account', el('small', { textContent: state.googleEmail ? `Signed in as ${state.googleEmail}` : 'Lets me read your calendar and meeting links' })),
+      el('span', { className: 'row-btns' },
+        state.googleEmail ? link('Sign out', () => send({ type: 'panel_google_logout' }), { k: 'google-out', aria: 'Sign out of Google' })
+          : state.googleClientId ? link('Sign in', () => send({ type: 'panel_google_login' }), { k: 'google-login', aria: 'Sign in to Google' }) : null),
+      el('div', { className: 'keyform' }, el('span', { className: 'px field' }, id)),
+      el('div', { className: 'keyform' }, el('span', { className: 'px field' }, secret), btn('Save', save, { k: 'save:google-client', aria: 'Save the Google client' })),
+    );
+  }
   function generalPage() {
     return [
+      group('Google account', 'Read-only, so I know your calendar and meetings.', null, googleRow()),
       group('General', 'What I may do, and when I start.', null,
         toggle('Sound effects', null, state.sound, () => act('sound'), 'sound'),
         state.notch != null ? group('Where I appear', 'Beside your cursor, or from the top of the screen.', null,

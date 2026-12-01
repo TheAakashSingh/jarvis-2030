@@ -8,6 +8,9 @@ export const ELEVEN_MODELS = ['eleven_flash_v2_5'];
 export const ELEVEN_DEFAULT_VOICE = 'kFCe7jyOkkYKzOgpe2u0';
 export const ELEVEN_RATE = 24000; // pcm_24000: raw 16-bit mono at 24 kHz (works on every plan)
 
+// A voice ID as ElevenLabs shows it in the voice library: letters and digits, 12 to 40 of them.
+export const isElevenVoiceId = (v) => typeof v === 'string' && /^[A-Za-z0-9]{12,40}$/.test(v.trim());
+
 /** Is the key good, and how much is left this month? Never throws. */
 export async function elevenAccount(key, { fetchImpl = fetch, timeout = 6000 } = {}) {
   try {

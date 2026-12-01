@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { ElevenVoice, elevenAccount, elevenError, ELEVEN_DEFAULT_VOICE, ELEVEN_RATE } from '../elevenlabs.mjs';
+import { ElevenVoice, elevenAccount, elevenError, isElevenVoiceId, ELEVEN_DEFAULT_VOICE, ELEVEN_RATE } from '../elevenlabs.mjs';
 import { PROVIDERS } from '../speaker.mjs';
 
 // No real calls: fetch is a fake that records each request and answers with the next Response in line.
@@ -95,5 +95,13 @@ assert.deepEqual(await elevenAccount('k', { fetchImpl: async () => { throw new E
 assert.equal(PROVIDERS.elevenlabs.Voice, ElevenVoice);
 assert.equal(PROVIDERS.elevenlabs.rate, ELEVEN_RATE);
 assert.equal(PROVIDERS.elevenlabs.defaultVoice, ELEVEN_DEFAULT_VOICE);
+
+// 8. Voice IDs: the library's form is accepted; anything with spaces, punctuation or a wrong length isn't.
+assert.equal(isElevenVoiceId(ELEVEN_DEFAULT_VOICE), true);
+assert.equal(isElevenVoiceId(' 21m00Tcm4TlvDq8ikWAM '), true);
+assert.equal(isElevenVoiceId('short'), false);
+assert.equal(isElevenVoiceId('has spaces in it here'), false);
+assert.equal(isElevenVoiceId('drop;table--xxxxxxxx'), false);
+assert.equal(isElevenVoiceId(undefined), false);
 
 console.log('elevenlabs: ok');

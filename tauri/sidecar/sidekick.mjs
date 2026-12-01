@@ -19,7 +19,7 @@ import {
 } from '@kenkaiiii/gg-core';
 import { execFile, execFileSync, fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import os from 'node:os';
@@ -52,6 +52,8 @@ import { becauseOf, createLimits, firstFree, isQuota, limitFrom, untilWords } fr
 import { SLOTS, isSetting, resolveEffort } from './effort.mjs';
 import { pickNotch } from './notch.mjs';
 import { DEFAULT_VOICE, FISH_CHOICES } from './fish.mjs';
+import { ELEVEN_DEFAULT_VOICE, isElevenVoiceId } from './elevenlabs.mjs';
+import { authUrl, emailFromIdToken, exchangeCode, isGoogleClientId, isGoogleClientSecret, listenForCode, pkce, refreshAccess } from './googleauth.mjs';
 import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
@@ -275,7 +277,8 @@ function aimSpeaker(id) {
   speech.setProvider(id);
   speech.setStudioSpeak?.(config.studioSpeak); // how much VoiceStudio says out loud
   if (TTS[id]?.local) speech.setLocalVoice(studioVoice());
-  else if (id === 'fish') { speech.setVoice(lookVoice()); speech.setModel(config.fishModel); } // ElevenLabs keeps its own default voice (setProvider)
+  else if (id === 'fish') { speech.setVoice(lookVoice()); speech.setModel(config.fishModel); }
+  else if (id === 'elevenlabs') speech.setVoice(config.elevenVoice || undefined); // the user's voice ID, else the default
 }
 // The same, with its key: the one given, else the saved one.
 async function useTts(id, key) {
@@ -1820,6 +1823,76 @@ async function setTts(id) {
   if (VOICE_ON()) speakLine('This is how I sound.');
 }
 
+// The ElevenLabs voice, from the panel: a voice ID from the user's ElevenLabs library, kept and used at once when it's the voice.
+function setElevenVoice(v) {
+  const id = String(v).trim();
+  if (!isElevenVoiceId(id)) return panelNote("That isn't an ElevenLabs voice ID. Copy it from your ElevenLabs voice library.", true);
+  config.elevenVoice = id; saveConfig();
+  if (tts().id === 'elevenlabs') speech.setVoice(id);
+  menu(); panelNote('ElevenLabs voice saved.');
+}
+
+// ---------- Google account (Calendar, read-only) ----------
+// The user's own OAuth client (a Desktop app in their Google Cloud project): its ID is in the config; its secret and
+// the refresh token are in the secret store. The sign-in opens the browser and comes back to this computer.
+const GOOGLE_SECRET = 'google-client-secret', GOOGLE_REFRESH = 'google-refresh-token';
+let googleToken = null; // { token, until }: in memory only, refreshed when it's near its end
+let googleSigning = false;
+async function setGoogleClient({ clientId, clientSecret }) {
+  const id = String(clientId ?? '').trim(), sec = String(clientSecret ?? '').trim();
+  if (!isGoogleClientId(id)) return panelNote("That isn't a Google client ID. It ends in .apps.googleusercontent.com.", true);
+  if (!isGoogleClientSecret(sec)) return panelNote("That isn't a Google client secret. Copy it from the same OAuth client page.", true);
+  try { await secrets.set(GOOGLE_SECRET, sec); } catch (e) { console.error('google secret', e.message); return panelNote('I could not save the Google secret in the keyring.', true); }
+  config.googleClientId = id; saveConfig(); googleToken = null;
+  menu(); panelNote('Google client saved. Sign in next.');
+}
+async function signInGoogle() {
+  if (googleSigning) return;
+  const clientId = config.googleClientId, clientSecret = await secrets.get(GOOGLE_SECRET).catch(() => null);
+  if (!clientId || !clientSecret) return panelNote('Add your Google client ID and secret first.', true);
+  googleSigning = true;
+  let cb = null;
+  try {
+    const { verifier, challenge } = pkce();
+    const state = randomBytes(16).toString('base64url');
+    cb = await listenForCode({ state });
+    await openUrl(authUrl({ clientId, redirect: cb.redirect, state, challenge }));
+    panelNote('Finish signing in with Google in your browser.');
+    const t = await exchangeCode({ clientId, clientSecret, code: await cb.wait(), verifier, redirect: cb.redirect });
+    if (!t.refresh_token) throw new Error('Google sent no refresh token. Remove JARVIS from your Google account permissions, then sign in again.');
+    await secrets.set(GOOGLE_REFRESH, t.refresh_token);
+    config.googleEmail = emailFromIdToken(t.id_token) ?? 'Google account'; saveConfig();
+    googleToken = { token: t.access_token, until: Date.now() + (t.expires_in ?? 3600) * 1000 - 60000 };
+    menu(); panelNote(`Signed in to Google as ${config.googleEmail}.`);
+  } catch (e) {
+    console.error('google sign-in', e.message);
+    panelNote(e.message, true);
+  } finally {
+    cb?.close();
+    googleSigning = false;
+  }
+}
+// A current access token, from the refresh token. A revoked grant signs out, so the panel asks to sign in again.
+async function googleAccessToken() {
+  if (googleToken && googleToken.until > Date.now()) return googleToken.token;
+  const clientId = config.googleClientId, clientSecret = await secrets.get(GOOGLE_SECRET).catch(() => null), refresh = await secrets.get(GOOGLE_REFRESH).catch(() => null);
+  if (!clientId || !clientSecret || !refresh) throw new Error('Google is not signed in.');
+  try {
+    const t = await refreshAccess({ clientId, clientSecret, refreshToken: refresh });
+    googleToken = { token: t.access_token, until: Date.now() + (t.expires_in ?? 3600) * 1000 - 60000 };
+    return googleToken.token;
+  } catch (e) {
+    if (e.googleError === 'invalid_grant') await signOutGoogle();
+    throw e;
+  }
+}
+async function signOutGoogle() {
+  googleToken = null;
+  await secrets.delete(GOOGLE_REFRESH).catch(() => {});
+  config.googleEmail = null; saveConfig(); menu();
+  panelNote('Signed out of Google.');
+}
+
 // VoiceStudio checked now; when it isn't ready, the reason is said (and shown where it was asked from).
 async function studioReady() {
   const s = await speech.checkLocal();
@@ -2281,7 +2354,7 @@ function panelState() {
     commitments: openCommitments().map((c) => ({ id: c.id, text: c.text, due: c.due ?? null, when: c.due ? `${fmtWhen(c.due)}${c.repeat ? ` · repeats ${repeatLabel(c.repeat)}` : ''}` : '', overdue: !!(c.due && c.due < Date.now()), repeat: c.repeat ?? null })),
     look: config.look ?? DEFAULT_LOOK, looks: LOOKS.map(([id, label]) => [id, label]), name: lookName(),
     size: sizeNow(), sizes: SIZES,
-    replies: VOICE_ON() ? 'voice' : 'text', tts: tts().id, fishKey: hasVoiceKey('fish'), elevenlabsKey: hasVoiceKey('elevenlabs'),
+    replies: VOICE_ON() ? 'voice' : 'text', tts: tts().id, fishKey: hasVoiceKey('fish'), elevenlabsKey: hasVoiceKey('elevenlabs'), elevenVoice: config.elevenVoice || ELEVEN_DEFAULT_VOICE, googleClientId: config.googleClientId || '', googleEmail: config.googleEmail || null,
     fishModel: config.fishModel, fishModels: FISH_CHOICES, fishFree: tts().id === 'fish' && speech.on && speech.model.endsWith('-free'),
     studio: tts().local ? studioState() : null,
     voice: VOICE_OK ? {
@@ -2790,7 +2863,7 @@ function obState() {
     look: config.look ?? DEFAULT_LOOK,
     size: sizeNow(),
     replies: VOICE_ON() ? 'voice' : 'text', // voice only when it can really speak: a service picked without its key yet shows as text
-    tts: tts().id, fishKey: hasVoiceKey('fish'), elevenlabsKey: hasVoiceKey('elevenlabs'),
+    tts: tts().id, fishKey: hasVoiceKey('fish'), elevenlabsKey: hasVoiceKey('elevenlabs'), elevenVoice: config.elevenVoice || ELEVEN_DEFAULT_VOICE, googleClientId: config.googleClientId || '', googleEmail: config.googleEmail || null,
     studio: tts().local ? studioState() : null,
     // The "Your second brain" step: the one saved (its root, or null) and where the default one goes.
     brain: { root: migrateBrain(config.secondBrain)?.root || null, desktop: desktopBrainDir(HOME, BRAIN_NAME) },
@@ -2899,6 +2972,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     addServer({ label: m.label.slice(0, 200), baseUrl: m.baseUrl.slice(0, 500), key: typeof m.key === 'string' ? m.key.trim().slice(0, 1000) : '', images: m.images === true }).catch((e) => console.error('add server', e));
   } else if (m.type === 'panel_fishkey' && typeof m.key === 'string') voiceKeyLogin({ provider: 'fish', given: m.key.slice(0, 1000), note: panelNote }).catch((e) => console.error('voice key', e));
   else if (m.type === 'panel_elevenlabskey' && typeof m.key === 'string') voiceKeyLogin({ provider: 'elevenlabs', given: m.key.slice(0, 1000), note: panelNote }).catch((e) => console.error('voice key', e));
+  else if (m.type === 'panel_elevenvoice' && typeof m.voice === 'string') setElevenVoice(m.voice);
+  else if (m.type === 'panel_google_setup' && typeof m.clientId === 'string' && typeof m.clientSecret === 'string') setGoogleClient(m).catch((e) => console.error('google setup', e.message));
+  else if (m.type === 'panel_google_login') signInGoogle().catch((e) => console.error('google login', e.message));
+  else if (m.type === 'panel_google_logout') signOutGoogle().catch((e) => console.error('google logout', e.message));
   else if (m.type === 'answer') { pending.get(m.id)?.(m.text ?? null); pending.delete(m.id); }
   else if (m.type === 'ui_ready') {
     retired.then((notes) => { if (notes.length) { retired = Promise.resolve([]); say(`${notes.join(' ')} Do it on the Model page in ${PANEL}.`, 'concerned'); } });
