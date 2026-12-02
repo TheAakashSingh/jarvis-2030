@@ -26,7 +26,65 @@
   };
   window.__jarvisBuddy = (m) => { Jarvis.wake?.(); Jarvis.buddy.onEvent?.(m); };
   // handsBusy: Jarvis is acting in another app (it may take the real cursor), so clicks always go through.
-  let hot = null, cursor = null, handsBusy = false;
+  let hot = null, cursor = null, handsBusy = false, notesOn = false, watchingOn = false;
+  // Live screen watch: a persistent chip so watching is never silent or invisible.
+  const watchChip = document.createElement('div');
+  watchChip.setAttribute('role', 'status');
+  watchChip.setAttribute('aria-live', 'polite');
+  Object.assign(watchChip.style, {
+    position: 'fixed', top: '12px', right: '16px', zIndex: '2147483000',
+    display: 'none', alignItems: 'center', gap: '8px', padding: '6px 12px', borderRadius: '999px',
+    background: 'rgba(12, 16, 24, 0.82)', color: '#f4f6fb', font: '600 12px/1.2 ui-sans-serif, system-ui, sans-serif',
+    letterSpacing: '0.02em', pointerEvents: 'none', boxShadow: '0 6px 24px rgba(0,0,0,.28)',
+  });
+  watchChip.innerHTML = '<span style="width:8px;height:8px;border-radius:50%;background:#4da3ff;box-shadow:0 0 0 3px rgba(77,163,255,.25)"></span><span class="watch-label">Watching</span>';
+  document.documentElement?.appendChild?.(watchChip);
+  const setWatch = (on, target) => {
+    watchingOn = !!on;
+    watchChip.style.display = watchingOn ? 'inline-flex' : 'none';
+    const label = watchChip.querySelector('.watch-label');
+    if (label) label.textContent = watchingOn ? (target && target !== 'front' && target !== 'screen' ? `Watching · ${target}` : 'Watching') : 'Watching';
+  };
+  // Meeting notes: a small persistent chip so recording is never silent or invisible.
+  const notesChip = document.createElement('div');
+  notesChip.setAttribute('role', 'status');
+  notesChip.setAttribute('aria-live', 'polite');
+  Object.assign(notesChip.style, {
+    position: 'fixed', top: '12px', left: '50%', transform: 'translateX(-50%)', zIndex: '2147483000',
+    display: 'none', alignItems: 'center', gap: '8px', padding: '6px 12px', borderRadius: '999px',
+    background: 'rgba(12, 16, 24, 0.82)', color: '#f4f6fb', font: '600 12px/1.2 ui-sans-serif, system-ui, sans-serif',
+    letterSpacing: '0.02em', pointerEvents: 'none', boxShadow: '0 6px 24px rgba(0,0,0,.28)',
+  });
+  notesChip.innerHTML = '<span style="width:8px;height:8px;border-radius:50%;background:#ff5a5a;box-shadow:0 0 0 3px rgba(255,90,90,.25)"></span><span class="notes-label">Notes on</span>';
+  document.documentElement?.appendChild?.(notesChip);
+  const setNotes = (on, title) => {
+    notesOn = !!on;
+    notesChip.style.display = notesOn ? 'inline-flex' : 'none';
+    const label = notesChip.querySelector('.notes-label');
+    if (label) label.textContent = notesOn ? (title ? `Notes on · ${title}` : 'Notes on') : 'Notes on';
+  };
+  // Status strip: clock, next meeting, notes, jobs, battery — one quiet line under the notes chip.
+  const statusStrip = document.createElement('div');
+  statusStrip.setAttribute('role', 'status');
+  Object.assign(statusStrip.style, {
+    position: 'fixed', top: '48px', left: '50%', transform: 'translateX(-50%)', zIndex: '2147482999',
+    display: 'none', gap: '14px', padding: '4px 12px', borderRadius: '999px',
+    background: 'rgba(12, 16, 24, 0.55)', color: 'rgba(244,246,251,.88)',
+    font: '500 11px/1.2 ui-sans-serif, system-ui, sans-serif', letterSpacing: '0.02em',
+    pointerEvents: 'none', whiteSpace: 'nowrap',
+  });
+  document.documentElement?.appendChild?.(statusStrip);
+  const setStatusStrip = (s = {}) => {
+    const bits = [];
+    if (s.clock) bits.push(s.clock);
+    if (s.meeting) bits.push(s.meeting);
+    if (s.notes) bits.push(s.notes);
+    if (s.jobs) bits.push(s.jobs);
+    if (s.battery) bits.push(s.battery);
+    if (s.network) bits.push(s.network);
+    statusStrip.textContent = bits.join(' · ');
+    statusStrip.style.display = bits.length ? 'inline-flex' : 'none';
+  };
   // Linux ("x11" or "wayland", set by the shell): clicks are let through by region instead (below).
   const LINUX = !!window.JARVIS_LINUX;
   const setHot = (h) => { if (!LINUX && h !== hot) { hot = h; invoke('set_hot', { hot: h }).catch(() => { hot = null; }); } };
@@ -557,6 +615,9 @@
       else { handsBusy = !!m.on; if (handsBusy) setHot(false); else hand?.end(); }
       return;
     }
+    if (m.kind === 'notes') { setNotes(!!m.on, m.title); return; }
+    if (m.kind === 'watch') { setWatch(!!m.on, m.target); return; }
+    if (m.kind === 'status') { setStatusStrip(m); return; }
     if (m.kind === 'greet') { getAgent().act('wave'); return; }
     if (m.kind === 'intro') { if (capR()) N().say(m.text); else getAgent().intro(m.x, m.text); return; }
     if (m.kind === 'esc') { onEsc(); return; }
@@ -589,13 +650,15 @@
   // reminders card does while it shows (it goes by itself in a few seconds).
   // A voice turn counts too: on macOS the sidekick steps away while the mic is on and until the answer shows.
   // So does a Live call, open or being made: Esc hangs it up, the same hang-up as a tap of the talk chord.
-  const up = () => !!(liveOn || getAgent()?.visible || Jarvis.notch?.active || ask || Jarvis.panel?.isOpen || Jarvis.ink?.playing || Jarvis.ink?.loose || Jarvis.ink?.reminding || hearing || waveTurn || Jarvis.voiceOut?.playing());
+  const up = () => !!(liveOn || notesOn || watchingOn || getAgent()?.visible || Jarvis.notch?.active || ask || Jarvis.panel?.isOpen || Jarvis.ink?.playing || Jarvis.ink?.loose || Jarvis.ink?.reminding || hearing || waveTurn || Jarvis.voiceOut?.playing());
   function onEsc() {
     dropAutoListen();
     const a = getAgent();
     if (!a || !up()) return;
     if (ask) { finishAsk(null); return; }
     if (hearing) { hearing = false; send({ type: 'listen_cancel' }); return; }
+    // Live watch: Esc stops watching (and the current answer, same as Stop).
+    if (watchingOn) { setWatch(false); send({ type: 'menu', id: 'stop', via: 'esc' }); Jarvis.voiceOut?.stop(); return; }
     if (responding || Jarvis.voiceOut?.playing()) { send({ type: 'menu', id: 'stop', via: 'esc' }); Jarvis.voiceOut?.stop(); return; }
     // A drawing on screen: Esc takes it all away (and the sidecar forgets its parts).
     if (Jarvis.ink?.busy) { Jarvis.ink.clear({ all: true }); send({ type: 'ink_cleared' }); return; }

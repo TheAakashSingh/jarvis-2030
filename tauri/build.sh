@@ -12,7 +12,7 @@ cp -R ../jarvis ../onboarding ../panel dist/
 TARGET=""; prev=""; for a in "$@"; do [ "$prev" = "--target" ] && TARGET="$a"; prev="$a"; done
 ../tauri/sidecar/fetch-node.sh ${TARGET:+"$TARGET"}
 # Windows helpers: voice (Parakeet speech on the PC) and hands (windows, capture, UI Automation, OCR); macOS
-# builds its Swift twins in build.rs. Linux has the voice helper only (the same Rust one as Windows).
+# builds its Swift twins in build.rs. Linux has the same voice helper plus hands-linux (wmctrl/xdotool/AT-SPI).
 # Always optimised: a debug voice build is far too slow at reading speech.
 TRIPLE="${TARGET:-$(rustc -vV | sed -n 's/^host: //p')}"
 case "$TRIPLE" in
@@ -30,7 +30,9 @@ case "$TRIPLE" in
   *-linux-*)
     mkdir -p src-tauri/binaries
     cargo build --release --locked --manifest-path src-tauri/voice-win/Cargo.toml --target "$TRIPLE"
-    cp "src-tauri/voice-win/target/$TRIPLE/release/jarvis-voice" "src-tauri/binaries/jarvis-voice-$TRIPLE" ;;
+    cp "src-tauri/voice-win/target/$TRIPLE/release/jarvis-voice" "src-tauri/binaries/jarvis-voice-$TRIPLE"
+    cargo build --release --manifest-path src-tauri/hands-linux/Cargo.toml --target "$TRIPLE"
+    cp "src-tauri/hands-linux/target/$TRIPLE/release/jarvis-hands" "src-tauri/binaries/jarvis-hands-$TRIPLE" ;;
 esac
 cd src-tauri
 # macOS signing: APPLE_SIGNING_IDENTITY if set, else the first Developer ID Application certificate in

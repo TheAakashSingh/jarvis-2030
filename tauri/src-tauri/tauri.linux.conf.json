@@ -2,6 +2,7 @@
   "bundle": {
     "externalBin": [
       "binaries/jarvis-voice",
+      "binaries/jarvis-hands",
       "binaries/jarvis-node"
     ],
     "linux": {

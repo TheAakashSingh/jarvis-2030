@@ -55,6 +55,8 @@ pub(crate) fn spawn_sidecar(app: &AppHandle) {
     cmd.arg(&script)
         .env("JARVIS_VERSION", app.package_info().version.to_string())
         .env("JARVIS_HANDS", helper_binary("jarvis-hands").map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
+        // Meeting notes: the sidecar runs jarvis-voice --transcribe on each chunk (same binary the shell uses for talk).
+        .env("JARVIS_VOICE", helper_binary("jarvis-voice").map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(stderr);

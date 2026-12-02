@@ -80,41 +80,109 @@ install_macos() {
 }
 
 install_linux() {
-  local file="$1" open="$2" dir bin apps
+  local file="$1" open="$2" dir bin apps icons share mnt exec_line fuse_ok=0
   dir="${JARVIS_APP_DIR:-$HOME/Applications}"
   mkdir -p "$dir"
   bin="$dir/Jarvis.AppImage"
-  apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+  share="${XDG_DATA_HOME:-$HOME/.local/share}"
+  apps="$share/applications"
+  icons="$share/icons/hicolor"
   mkdir -p "$apps"
 
   pkill -f "$bin" >/dev/null 2>&1 || true
+  # End a still-running copy (single-instance would otherwise keep the old binary alive).
+  pkill -x jarvis >/dev/null 2>&1 || true
   say "-> installing to $bin"
   cp "$file" "$bin.new"
   chmod +x "$bin.new"
   mv -f "$bin.new" "$bin"
+
+  # Icon + StartupWMClass so the app menu looks like a real install (same as the AppImage's own .desktop).
+  # --appimage-extract always writes ./squashfs-root under the current directory.
+  mnt="$(mktemp -d 2>/dev/null || mktemp -d -t jarvis-icon)"
+  (
+    cd "$mnt" || exit 0
+    "$bin" --appimage-extract 'usr/share/icons/hicolor/*/apps/jarvis.png' >/dev/null 2>&1 \
+      || "$bin" --appimage-extract 'jarvis.png' >/dev/null 2>&1 \
+      || true
+    mkdir -p "$icons"
+    if [ -d squashfs-root/usr/share/icons/hicolor ]; then
+      cp -a squashfs-root/usr/share/icons/hicolor/. "$icons/" 2>/dev/null || true
+    elif [ -f squashfs-root/jarvis.png ]; then
+      mkdir -p "$icons/256x256/apps"
+      cp -f squashfs-root/jarvis.png "$icons/256x256/apps/jarvis.png"
+    fi
+  )
+  rm -rf "$mnt"
+
+  if ldconfig -p 2>/dev/null | grep -q 'libfuse\.so\.2'; then fuse_ok=1; fi
+  local auto_exec run
+  if [ "$fuse_ok" -eq 1 ]; then
+    run="$bin"
+    exec_line="\"$bin\" %U"
+    auto_exec="\"$bin\""
+  else
+    # No FUSE 2: extract once into ~/Applications/Jarvis and run AppRun from there.
+    # extract-and-run would put the binary under /tmp and hide Open at login in Settings.
+    local appdir="$dir/Jarvis"
+    warn "No FUSE 2 (libfuse2 / libfuse2t64) — extracting into $appdir so Jarvis installs like a normal app."
+    say "-> extracting AppImage into $appdir"
+    rm -rf "$appdir"
+    mkdir -p "$dir"
+    (
+      cd "$dir" || exit 1
+      "$bin" --appimage-extract >/dev/null
+      rm -rf Jarvis
+      mv squashfs-root Jarvis
+    )
+    run="$appdir/AppRun"
+    chmod +x "$run" "$appdir/usr/bin/jarvis" 2>/dev/null || true
+    # Icons from the extract (full tree).
+    if [ -d "$appdir/usr/share/icons/hicolor" ]; then
+      mkdir -p "$icons"
+      cp -a "$appdir/usr/share/icons/hicolor/." "$icons/" 2>/dev/null || true
+    fi
+    exec_line="\"$run\" %U"
+    auto_exec="\"$run\""
+  fi
 
   cat > "$apps/jarvis.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Jarvis
 Comment=AI desktop companion
-Exec="$bin" %U
+Exec=$exec_line
+Icon=jarvis
+StartupWMClass=jarvis
 Terminal=false
 Categories=Utility;
 EOF
 
-  if ! ldconfig -p 2>/dev/null | grep -q 'libfuse\.so\.2'; then
-    warn "AppImages need FUSE 2 (libfuse2 / fuse-libs). If Jarvis doesn't start, install it with your package manager."
-  fi
+  # Keep Open-at-login pointing at this install (and its icon).
+  mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
+  cat > "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/jarvis.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Jarvis
+Comment=AI desktop companion
+Exec=$auto_exec
+Icon=jarvis
+Terminal=false
+X-GNOME-Autostart-enabled=true
+EOF
+
+  if have update-desktop-database; then update-desktop-database "$apps" >/dev/null 2>&1 || true; fi
+  if have gtk-update-icon-cache; then gtk-update-icon-cache -f -t "$share/icons/hicolor" >/dev/null 2>&1 || true; fi
 
   if [ "$open" -eq 1 ]; then
     if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
-      nohup "$bin" >/dev/null 2>&1 &
+      nohup "$run" >/dev/null 2>&1 &
     else
       say "No desktop session found, so Jarvis wasn't started. Start it from your app menu."
     fi
   fi
   say "Jarvis is installed in $bin"
+  say "Open it from your app menu as Jarvis, or run: $run"
 }
 
 main() {

@@ -1,0 +1,21 @@
+# Hands helper for Jarvis on Linux (X11 / XWayland): same commands and JSON as hands-win / hands/main.swift.
+# Built by build.sh and bundled as binaries/jarvis-hands-<target>. Uses wmctrl + xdotool and AT-SPI (via python3).
+# logic.rs (HANDS_OFF and matching) builds anywhere so `cargo test` runs its checks on any system.
+[package]
+name = "jarvis-hands"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "jarvis-hands"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "=1.0.154"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

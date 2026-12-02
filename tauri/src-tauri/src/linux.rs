@@ -448,11 +448,36 @@ pub(crate) fn screenshot(app: &AppHandle, id: Value, file: String) {
     const CLEAR: Duration = Duration::from_millis(150);
     fade_overlays(app, 0.0);
     let app = app.clone();
-    if session() == Session::X11 {
+    // X11 session, or Wayland with XWayland (we force GDK_BACKEND=x11): grab the root window. Avoids the
+    // desktop portal's "allow?" dialog that can leave the UI feeling stuck for up to a minute.
+    let use_x11 = session() == Session::X11 || std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty());
+    if use_x11 {
         gtk::glib::timeout_add_local_once(CLEAR, move || {
-            let shot = grab_root();
-            fade_overlays(&app, 1.0);
-            done(&app, &id, shot.and_then(|p| save_fitted(&p, &file)));
+            match grab_root() {
+                Ok(p) => {
+                    fade_overlays(&app, 1.0);
+                    done(&app, &id, save_fitted(&p, &file));
+                }
+                Err(e) => {
+                    // Rare: XWayland root grab failed — fall back to the portal on a worker thread.
+                    eprintln!("X11 screenshot failed ({e}); trying the desktop portal");
+                    let app2 = app.clone();
+                    let id2 = id.clone();
+                    let file2 = file.clone();
+                    std::thread::spawn(move || {
+                        let r = portal_screenshot().and_then(|path| {
+                            let loaded = gtk::gdk_pixbuf::Pixbuf::from_file(&path).map_err(|e| e.to_string());
+                            remove_portal_file(&path);
+                            loaded.and_then(|p| save_fitted(&p, &file2))
+                        });
+                        let app3 = app2.clone();
+                        let _ = app2.run_on_main_thread(move || {
+                            fade_overlays(&app3, 1.0);
+                            done(&app3, &id2, r);
+                        });
+                    });
+                }
+            }
         });
         return;
     }

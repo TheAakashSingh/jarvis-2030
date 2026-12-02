@@ -909,6 +909,7 @@
   // Things I do on my own through the day.
   function routinesTab() {
     const f = state.focus;
+    const a = state.alerts;
     return { body: [
       group(null, 'Things I do on my own through the day.', null,
         state.brief ? toggle('Morning briefing', 'The first time you talk to me each day, I start with what’s due.', state.brief.on, () => act('morningbrief'), 'morningbrief') : null,
@@ -917,6 +918,10 @@
           el('span', {}, f.until ? 'Focus block running' : 'Focus distractions',
             el('small', { className: 'wrap', textContent: f.until ? `Until ${new Date(f.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${f.task ? ` · ${f.task}` : ''}` : `Say “focus for 30 minutes”. I watch for: ${f.list.slice(0, 4).join(', ')}${f.list.length > 4 ? '…' : ''}` })),
           f.until ? link('Stop', () => act('focusstop'), { k: 'focusstop', aria: 'Stop the focus block' }) : link('Edit', () => act('distractions'), { k: 'distractions', aria: 'Edit the distraction list' })) : null),
+      a ? group('Alerts', 'I speak up when something needs you. Quiet hours are 10 pm to 8 am.', null,
+        toggle('Do not disturb', 'Silence every alert until you turn this off.', !!a.dnd, () => act('alertdnd'), 'alertdnd'),
+        toggle('Quiet hours', 'No alerts from 10 pm to 8 am.', !!a.quietOn, () => act('alert:quiet'), 'alert:quiet'),
+        ...(a.kinds || []).map((k) => toggle(k.label, k.hint, a[k.id] !== false, () => act(`alert:${k.id}`), `alert:${k.id}`))) : null,
       jobGroup(),
     ] };
   }
@@ -977,9 +982,20 @@
       el('div', { className: 'keyform' }, el('span', { className: 'px field' }, secret), btn('Save', save, { k: 'save:google-client', aria: 'Save the Google client' })),
     );
   }
+  function meetingsGroup() {
+    const list = state.meetings ?? [];
+    return group('Privacy · meeting notes', 'Transcripts only. Audio chunks are deleted after each one is turned into words. Delete any meeting here.', list.length || null,
+      list.length ? el('ul', { className: 'list', 'aria-label': 'Stored meeting notes' }, list.map((m) => el('li', { className: 'item mem' },
+        el('span', { className: 'text', dir: 'auto', title: m.title }, m.title,
+          el('small', { textContent: [m.startedAt ? new Date(m.startedAt).toLocaleString() : '', m.words != null ? `${m.words} words` : '', m.keeps].filter(Boolean).join(' · ') })),
+        el('span', { className: 'row-btns' },
+          armed('Delete', 'Confirm', `meeting:remove:${m.id}`, `meeting:remove:${m.id}`, `Delete notes for ${m.title}`)))))
+        : el('p', { className: 'empty', textContent: 'No meeting notes stored yet.' }));
+  }
   function generalPage() {
     return [
-      group('Google account', 'Read-only, so I know your calendar and meetings.', null, googleRow()),
+      group('Google account', 'Your calendar, Meet links, email and docs — with a yes before anything is sent.', null, googleRow()),
+      meetingsGroup(),
       group('General', 'What I may do, and when I start.', null,
         toggle('Sound effects', null, state.sound, () => act('sound'), 'sound'),
         state.notch != null ? group('Where I appear', 'Beside your cursor, or from the top of the screen.', null,

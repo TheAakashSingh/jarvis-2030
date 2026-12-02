@@ -779,7 +779,11 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
                     w.on_window_event(move |e| {
                         if let tauri::WindowEvent::Focused(false) = e {
                             *PANEL_BLURRED.lock().unwrap() = Some(Instant::now());
-                            hide_panel(&app2, "blur");
+                            // Linux trays are often hidden or missing; closing on blur makes Jarvis look
+                            // like it quit. Keep the panel until the user dismisses it.
+                            if !cfg!(target_os = "linux") {
+                                hide_panel(&app2, "blur");
+                            }
                         }
                     });
                     w
@@ -1633,11 +1637,28 @@ fn rotate_log(p: &std::path::Path) {
 /// so stray copies never end up starting at login. `set`: None just reports. Replies login_item_status.
 fn login_item(app: &AppHandle, set: Option<bool>) {
     let exe = std::env::current_exe().unwrap_or_default();
-    // Linux: an AppImage runs from a temporary mount, so where it is means the AppImage file.
+    // Linux: an AppImage runs from a temporary mount (or extract-and-run under /tmp), so where it is means
+    // the AppImage file (APPIMAGE), not current_exe.
     #[cfg(target_os = "linux")]
     let exe = linux::appimage().unwrap_or(exe);
     let exe_s = exe.to_string_lossy().replace('\\', "/");
-    let installed = !exe_s.contains("/target/") && !exe_s.starts_with("/Volumes/") && !exe_s.contains("/AppTranslocation/") && !exe_s.starts_with("/tmp/");
+    // APPIMAGE can be set while current_exe is still under /tmp/.mount_* or /tmp/appimage_extracted_*;
+    // only the AppImage / install path decides "installed", so Open at login stays available.
+    let installed = {
+        #[cfg(target_os = "linux")]
+        {
+            if let Some(ai) = std::env::var_os("APPIMAGE") {
+                let a = PathBuf::from(ai).to_string_lossy().replace('\\', "/");
+                !a.is_empty() && !a.contains("/target/") && !a.starts_with("/tmp/")
+            } else {
+                !exe_s.contains("/target/") && !exe_s.starts_with("/tmp/")
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            !exe_s.contains("/target/") && !exe_s.starts_with("/Volumes/") && !exe_s.contains("/AppTranslocation/") && !exe_s.starts_with("/tmp/")
+        }
+    };
     #[cfg(target_os = "macos")]
     let (supported, on, approval) = {
         use objc2_service_management::{SMAppService, SMAppServiceStatus};
@@ -1986,6 +2007,10 @@ fn main() {
             #[cfg(target_os = "macos")]
             fullscreen::watch(app.handle().clone());
             spawn_sidecar(app.handle());
+            // Linux: many desktops hide the tray, so the first launch would look like a flash and a
+            // quit unless the panel opens. Second launches already open it (single-instance).
+            #[cfg(target_os = "linux")]
+            show_panel(app.handle(), None, false);
             Ok(())
         })
         .build(tauri::generate_context!())

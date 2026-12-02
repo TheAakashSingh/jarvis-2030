@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import {
-  GOOGLE_SCOPES, authUrl, createMeeting, emailFromIdToken, exchangeCode, isGoogleClientId, isGoogleClientSecret, listEvents, listenForCode, pkce, refreshAccess,
+  DOCS_API, GOOGLE_SCOPES, authUrl, buildMime, createDoc, createMeeting, emailFromIdToken, exchangeCode, isGoogleClientId, isGoogleClientSecret, listEvents, listenForCode, pkce, refreshAccess, sendMail,
 } from '../googleauth.mjs';
 
 // Client IDs and secrets: the shapes Google issues, and nothing else.
@@ -109,9 +109,55 @@ assert.equal(isGoogleClientSecret('short'), false);
   await assert.rejects(listEvents({ accessToken: 't', from, to, fetchImpl: async () => new Response('', { status: 401 }) }), (e) => e.status === 401);
 }
 
-// The scope asked for is the calendar's events, not the whole account.
+// The scopes: calendar events, sending mail, and Docs. Never reading mail or browsing Drive.
 assert.ok(GOOGLE_SCOPES.includes('https://www.googleapis.com/auth/calendar.events'));
-assert.ok(!GOOGLE_SCOPES.some((s) => /gmail|drive|documents/.test(s)));
+assert.ok(GOOGLE_SCOPES.includes('https://www.googleapis.com/auth/gmail.send'));
+assert.ok(GOOGLE_SCOPES.includes('https://www.googleapis.com/auth/documents'));
+assert.ok(!GOOGLE_SCOPES.some((s) => /gmail\.(readonly|modify|compose)|drive/.test(s)));
+
+// The email: addresses and subjects are checked; a non-ASCII subject is encoded; the body round-trips.
+{
+  const raw = buildMime({ to: 'a@example.com', subject: 'Notes from Design review', body: 'Line one\nLine two' });
+  const msg = Buffer.from(raw, 'base64url').toString('utf8');
+  assert.match(msg, /^To: a@example\.com\r\nSubject: Notes from Design review\r\n/);
+  const bodyB64 = msg.split('\r\n\r\n')[1].replace(/\r\n/g, '');
+  assert.equal(Buffer.from(bodyB64, 'base64').toString('utf8'), 'Line one\r\nLine two');
+  const uni = Buffer.from(buildMime({ to: 'a@example.com', subject: 'Zoë’s plan', body: 'x' }), 'base64url').toString('utf8');
+  assert.match(uni, /Subject: =\?UTF-8\?B\?/);
+  assert.throws(() => buildMime({ to: 'a@example.com', subject: 'Hi\r\nBcc: evil@example.com', body: 'x' }), /line breaks/);
+  assert.throws(() => buildMime({ to: 'a@example.com\r\nBcc: evil@example.com', subject: 'Hi', body: 'x' }), /address/);
+  assert.throws(() => buildMime({ to: 'not-an-address', subject: 'Hi', body: 'x' }), /address/);
+}
+
+// Sending: the raw message goes to Gmail as the user; a refusal says so.
+{
+  let url = '', sent = null;
+  const r = await sendMail({
+    accessToken: 'tok', to: 'a@example.com', subject: 'Hi', body: 'Hello',
+    fetchImpl: async (u, opts) => { url = u; sent = JSON.parse(opts.body); return new Response(JSON.stringify({ id: 'm1', threadId: 't1' }), { status: 200 }); },
+  });
+  assert.match(url, /gmail\.googleapis\.com\/gmail\/v1\/users\/me\/messages\/send$/);
+  assert.ok(typeof sent.raw === 'string' && sent.raw.length > 20);
+  assert.deepEqual(r, { id: 'm1', threadId: 't1' });
+  await assert.rejects(sendMail({ accessToken: 't', to: 'a@example.com', subject: 'x', body: 'y', fetchImpl: async () => new Response('', { status: 403 }) }), (e) => e.status === 403);
+}
+
+// Docs: the document is created with its title, then the text is written at the start.
+{
+  const calls = [];
+  const doc = await createDoc({
+    accessToken: 'tok', title: 'Standup notes', text: 'Summary here',
+    fetchImpl: async (u, opts) => {
+      calls.push({ u, body: JSON.parse(opts.body) });
+      if (u === DOCS_API) return new Response(JSON.stringify({ documentId: 'doc123' }), { status: 200 });
+      return new Response('{}', { status: 200 });
+    },
+  });
+  assert.equal(calls[0].body.title, 'Standup notes');
+  assert.match(calls[1].u, /documents\/doc123:batchUpdate$/);
+  assert.equal(calls[1].body.requests[0].insertText.text, 'Summary here');
+  assert.equal(doc.link, 'https://docs.google.com/document/d/doc123/edit');
+}
 
 // Creating a meeting: a Meet link is requested from Google, the invites go to real addresses only, and the link comes back.
 {

@@ -419,6 +419,8 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
     get ready() { return beats.size + beatPhrases.filter((p) => !beats.has(p) && shipped()?.has(p)).length; },
     get model() { return model; },
     get on() { return localOn || !!key; },
+    // True while a reply's TTS is still open: meeting notes use this so JARVIS's own voice is not transcribed.
+    playing() { return !!current; },
     check,
     start,
     prewarm,

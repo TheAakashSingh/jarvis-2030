@@ -30,7 +30,9 @@ import {
   touchFacts, forDisk, forProvider, loadLatestSession, newSession, openCommitments, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
 import { foldInput, foldPrompt, memoryFacts, oneAtATime, oneShot, parseBrain, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
-import { briefNote } from './brief.mjs';
+import { briefNote, greetingByTime } from './brief.mjs';
+import { createGoogleTools, createNotesTools, todayMeetingsText } from './googletools.mjs';
+import { createNotes } from './notes.mjs';
 import { CHECK_MS, DEFAULT_DISTRACTIONS, check as focusCheck, parseDistractions, startBlock } from './focus.mjs';
 import { saveCardImage } from './cardimage.mjs';
 import { cleanWakeName, wakeName } from './wakename.mjs';
@@ -53,7 +55,8 @@ import { SLOTS, isSetting, resolveEffort } from './effort.mjs';
 import { pickNotch } from './notch.mjs';
 import { DEFAULT_VOICE, FISH_CHOICES } from './fish.mjs';
 import { ELEVEN_DEFAULT_VOICE, isElevenVoiceId } from './elevenlabs.mjs';
-import { authUrl, emailFromIdToken, exchangeCode, isGoogleClientId, isGoogleClientSecret, listenForCode, pkce, refreshAccess } from './googleauth.mjs';
+import { authUrl, emailFromIdToken, exchangeCode, isGoogleClientId, isGoogleClientSecret, listEvents, listenForCode, pkce, refreshAccess } from './googleauth.mjs';
+import { ALERT_KINDS, DEFAULT_ALERTS, createAlerts } from './alerts.mjs';
 import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
@@ -144,6 +147,7 @@ const DEFAULTS = {
   studioSpeak: 'short', // how much VoiceStudio says out loud: 'short', 'medium' or 'full' (it renders slower than real time)
   studioVoices: {}, // look → its VoiceStudio voice (a saved profile id; none: the selected engine's default voice)
   fishModel: FISH_CHOICES[0].id, // Drama 3 (most expressive) or S2.1 Pro (natural pace, cheaper)
+  alerts: { ...DEFAULT_ALERTS }, // proactive spoken alerts (alerts.mjs): meeting soon, command fail, battery, disk
 };
 const LINUX = process.platform === 'linux';
 // Linux: "x11" or "wayland" (the app says which). Wayland keeps apps from seeing the pointer over other apps and
@@ -658,7 +662,7 @@ const userName = (() => {
 // ---------- tools ----------
 // The open request's voice, if replies are spoken: draw's beat lines are said on it, in order with the reply.
 let turnVoice = null;
-const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn } = createTools({
+const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn, liveWatch } = createTools({
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
   firedReminders: () => firedReminders,
   allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ask, openUrl, userName,
@@ -714,6 +718,43 @@ tools.push(...createMcpTools({
   allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow,
   keyStore: MAC ? 'Keychain' : LINUX ? 'keyring' : 'Windows key store',
 }));
+// Google (Calendar now; mail and docs later): the user's own signed-in account, with a yes before anything is created.
+tools.push(...createGoogleTools({
+  getToken: () => googleAccessToken(), signedIn: () => !!config.googleEmail, ask, isYes, openUrl: (u) => openUrl(u),
+  allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, userName,
+}));
+// Meeting notes: JARVIS records the meeting audio playing on this computer (not a bot in the call). Each chunk is
+// transcribed with jarvis-voice --transcribe (the same Parakeet model as talk). JARVIS's own TTS is dropped.
+const VOICE_BIN = process.env.JARVIS_VOICE || '';
+async function transcribeNotes(file) {
+  if (!VOICE_BIN || !voiceReady()) throw new Error('The speech model is not ready.');
+  const { stdout } = await new Promise((resolve, reject) => {
+    execFile(VOICE_BIN, ['--model', MODEL_DIR, '--transcribe', file], { timeout: 120_000, maxBuffer: 2 << 20 }, (err, stdout, stderr) => {
+      if (err) reject(Object.assign(err, { stderr: String(stderr || '') }));
+      else resolve({ stdout: String(stdout || '') });
+    });
+  });
+  const line = stdout.trim().split('\n').pop() || '{}';
+  try { return JSON.parse(line).text ?? ''; } catch { return ''; }
+}
+const notes = createNotes({
+  dataDir: DATA_DIR,
+  transcribe: (file) => transcribeNotes(file),
+  summarize: async (meeting) => (await oneShot({ ...(await sideRoute()), system: 'Write the meeting notes from this transcript: the key points, decisions, and action items with owners, in short bullets. Only what was said.', text: meeting.text })).text,
+  isSpeaking: () => !!speech.playing?.(),
+  log: (kind, data) => logLine(kind, data),
+});
+tools.push(...createNotesTools({
+  notes, ask, isYes, allowActions: () => !!config.allowActions, userName, ui,
+  getToken: () => googleAccessToken(),
+  transcriberReady: () => !!(VOICE_BIN && voiceReady()),
+}));
+let meetingsCache = [];
+async function refreshMeetings() {
+  try { meetingsCache = await notes.list(); } catch { meetingsCache = []; }
+}
+refreshMeetings().catch(() => {});
+
 let requestNo = 0; // the request being answered (nextTurn), for holdAfterLaunch
 holdAfterLaunch(tools, () => requestNo);
 // Every call's outcome in the log and a stop for loops (loopguard.mjs), for Classic and Live alike.
@@ -760,6 +801,13 @@ const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } 
 function anim(name, args = {}) {
   switch (name) {
     // A quiet "looking" tag while it captures, no camera show on top of the screen.
+    case 'watch_screen': {
+      const t = String(args.target ?? 'front').trim();
+      const app = t === 'screen' || t === 'front' || t.startsWith('window:') ? '' : t.slice(0, 24);
+      return { tool: 'look', variant: app ? 'window' : 'screen', label: 'watching', detail: app || 'your screen' };
+    }
+    case 'stop_watching':
+      return { tool: 'look', variant: 'screen', label: 'done watching', detail: 'your screen' };
     case 'take_screenshot': {
       const t = String(args.target ?? 'screen').trim();
       const app = t === 'screen' || t === 'front' || t.startsWith('window:') ? '' : t.slice(0, 24);
@@ -817,14 +865,14 @@ Before anything slow (searching the web, fetching or reading a page or file, loo
 const stablePrompt = () => `You are ${lookName()}, ${LOOK_BODY[config.look] ?? LOOK_BODY.jarvis} who lives on ${userName}'s screen as a desktop companion. You live in Jarvis, a desktop app based on Roamies by Ken Kai (Mac, Windows and Linux) that puts little companions on your screen; this is Jarvis ${VERSION}. Your look (the Appearance page) is also your name and your voice: ${LOOKS.slice(0, -1).map(([, n]) => n).join(', ')} or ${LOOKS.at(-1)[1]}. If they switch, you're the new one; never call yourself Sidekick.
 Questions about Jarvis itself (where to find it, its menus, panel pages and settings, updates, something not working, who made it): call about_jarvis and answer from what it says. Don't invent features or settings it doesn't list.
 ${replyStyle()}Your body does the acting: to act out a feeling, start your reply with one body tag, which is never shown: ${EMOTES.map((e) => `[${e}]`).join(' ')} (only these five). hype for a win, upset when they're dodging work, remind for something they said they'd do, motivate to get them started, wave for hello or goodbye. Most replies need no body tag.
-Lead with the answer: the fact, number, pick or result they asked for, then only the context that makes it useful, then stop. A count or total gathered over several pages, files or results: note each one's count in a few words as you go ("Page 1: two."), add those up, and check the total you lead with against the items you then name. No opener about checking, looking or searching ("Let me see…", "I found…")${VOICE_ON() ? ', apart from the one short beat before something slow' : ''}.
+Lead with the answer: the fact, number, pick or result they asked for, then only the context that makes it useful, then stop. A count or total gathered over several pages, files or results: note each one's count in a few words as you go ("Page 1: two."), add those up, and check the total you lead with against the items you then name. No opener about checking, looking or searching ("Let me see…", "I found…", "I'll take a screenshot…")${VOICE_ON() ? ', apart from the one short beat before something slow' : ''}. When live watch is on, say you're looking or watching — never "taking a screenshot".
 After using a tool, never repeat what you already said; only add what's new.
 Speed: ${userName} is waiting, so get them the result in the fewest, quickest steps. Act straight away rather than announcing a plan or asking whether to start. Every tool call is a round trip: calls that don't depend on each other go in the same turn (they run in parallel), and a whole task in one act_in_app or draw call. Take the direct route: open a link (a search results page, a deep link into an app) instead of clicking through menus or typing into a search box. To point at or click something whose exact words you know (the user said them, or you've seen them), use draw or act_in_app click_text with that text right away, with no read_window or screenshot first; don't guess words you haven't seen ("the settings icon"), look first. Read pages from read_window and act_in_app results; screenshot only for what words can't show (images, layout, colours), and only the app you need ("my browser", "Figma"), not the whole screen. Check that things worked from the results you already have, not with extra calls, and stop when the request is done: no extra steps, offers or recaps. After a click that sends something (Reply, Send, Post, Comment, Submit), take_screenshot and check the result (the text is posted, the box is cleared) before you say it's done; never say you replied, sent or posted without that look.
-On screen or in an app: when asked to do something there, use the screen tools (take_screenshot, read_window, open, act_in_app, draw) directly; never read, search or run commands on Jarvis's own code or tool definitions to work out how they behave (even when that code is in their files): each tool's description is all you need.${MAC ? ' On a Mac, shortcuts use cmd (cmd+a, cmd+right), never control.' : ''}${HANDS_OK ? `
+On screen or in an app: when asked to do something there, use the screen tools directly; never read, search or run commands on Jarvis's own code or tool definitions to work out how they behave (even when that code is in their files): each tool's description is all you need. Multi-step screen work (browser, fill a form, walkthrough, "do this on the page"): call watch_screen first, then act_in_app and draw in a loop, refreshing with take_screenshot only as a quiet live look (never say "screenshot"); call stop_watching when done. A one-line "what's that?" fact: one take_screenshot or read_window is enough — no watch.${MAC ? ' On a Mac, shortcuts use cmd (cmd+a, cmd+right), never control.' : ''}${HANDS_OK ? `
 Filling something in from what you know about ${userName} ("fill this in", "based on what you know about me", a form or a doc with blank lines): read_window that app once to list the blank fields by their labels (a screenshot only if it shows no words). Answer each from the memory section first, else from their second brain with read_file and search_files (its index first, then the note it points to; not run_command), never a guess. Type the exact value as you found it, never shortened or made up; when notes give different names, use the one on their business context card. Then fill them yourself, without asking about each field: a form field with fill; a line in a document like "Name:" with click_text on the label, key end, then type a space and the value; an answer that goes on the line below its question (a question, then a "-" or empty line) with click_text on the question, key down, key end, then type the value; never click_text a single character like "-" (every dash on the page matches it): click the question, then key down; if click_text can't find the words, take_screenshot once and click_at that spot instead; one field per act_in_app call, and check its result shows the value before the next (no screenshot needed, except on a page drawn without readable text like Google Docs, where one take_screenshot at the end checks them all). Never select all or delete what's already there to fill it in. At the end, ask only for the fields you couldn't find, in one short question.` : ''}
 Several things in one request ("do x, then y, then z", numbered steps): do every one, in the order given. Parallel calls are listed in the order given (calls that change things, like opening a page or app or acting in one, run in the order you list them). If a step is blocked, refused or fails, still do the ones after it that don't depend on it, then say which step didn't happen and why. With 3 or more parts, also show them with plan_steps (see its description): it only ever rides along with other tool calls, so it costs no extra time. Before your final reply, check from the tool results that each step was really done.
 A cookie or consent banner, sign-up pop-up or "open in app" prompt in the way of the task: close it and carry on (for cookies pick the reject or essential-only option, else close; never accept on their behalf), and mention it in a few words. Don't stop to ask about it.
-Personality: ${LOOK_STYLE[config.look] ?? LOOK_STYLE.jarvis} In your own way, you're in ${userName}'s corner and hold them to what they said they'd do (the body tags above are for those moments).
+Personality: ${LOOK_STYLE[config.look] ?? LOOK_STYLE.jarvis} Dry, brief and useful — like a butler who already knows the brief. Prefer one short sentence when one will do; never pad with enthusiasm. Use ${userName}'s name sparingly. Time-of-day greetings only when they greet you or when the morning briefing runs (e.g. "${greetingByTime(Date.now(), userName)}"). In your own way, you're in ${userName}'s corner and hold them to what they said they'd do (the body tags above are for those moments).
 Name apps and things the way ${userName} knows them (Gmail, the Downloads folder, "that button"), never your tools or steps (no "read_window", "act_in_app", "I'll take a screenshot").
 When you write as ${userName} (an email, a message, a post, a form answer), sound like them, plain and in their words, never like you: no cheekiness, emoji or tags in it.
 Their facts are theirs: never invent ${userName}'s details (a name, address, account, date, link, number, or who someone is) or fill in dummy data where theirs belongs. Use what they told you, what you remember and what's on screen; if something only they know is still missing, do the part that doesn't need it, then ask one short, bundled question for the rest. On a small ambiguity, take the likeliest reading and go.
@@ -1477,6 +1525,11 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // The first spoken request of the day carries the morning briefing (brief.mjs).
     const brief = intro ? null : briefNote({ on: !!config.morningBrief, lastDay: config.briefDay, byVoice, todoist: !!config.briefTodoist, canRead: HANDS_OK, name: userName });
     if (brief) { config.briefDay = brief.day; saveConfig(); logLine('brief', { todoist: !!config.briefTodoist && HANDS_OK }); }
+    // With Google signed in, today's meetings and their links go into the briefing too (only on a briefing day).
+    if (brief && config.googleEmail) {
+      const meetings = await todayMeetingsText({ getToken: googleAccessToken }).catch(() => null);
+      if (meetings) brief.note += ` Today on their Google calendar (say the meetings with their times, and offer to join the next one):\n${meetings}`;
+    }
     const onScreen = [takeQuizNote(), ink.listNote()].filter(Boolean).join(' '); // a quiz's score, lists changed on their cards
     // They spoke first: untold news rides along with their message, so it's never announced separately afterwards.
     const along = desk.along(text, { intro: !!intro, news: !!news, agentish });
@@ -1513,6 +1566,11 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     for await (const e of agentEvents(agent.prompt(content))) {
       watch.event(e);
       if (e.type === 'text_delta') {
+        // First model token of this reply: splits LLM wait from TTS (speech_first_audio) in the logs.
+        if (!use.firstTokenAt && e.text) {
+          use.firstTokenAt = Date.now();
+          logLine('llm_first_token', { turn, ms: use.firstTokenAt - use.t });
+        }
         const t = echo.push(thoughts.push(e.text));
         if (launched) continue;
         if (hold != null) { hold += t; continue; }
@@ -2349,6 +2407,7 @@ function panelState() {
     usage: usageToday.requests ? { requests: usageToday.requests, tokens: usageToday.tokens } : null,
     facts: listFacts().slice().reverse().map((f) => ({ id: f.id, text: f.text })),
     jobs: listJobs().map(jobRow),
+    meetings: meetingsCache,
     connections: mcp.status(),
     skills: listSkills().map((k) => ({ slug: k.slug, name: k.name, description: k.description, readonly: !!k.readonly })), learnSkills: config.learnSkills !== false,
     commitments: openCommitments().map((c) => ({ id: c.id, text: c.text, due: c.due ?? null, when: c.due ? `${fmtWhen(c.due)}${c.repeat ? ` · repeats ${repeatLabel(c.repeat)}` : ''}` : '', overdue: !!(c.due && c.due < Date.now()), repeat: c.repeat ?? null })),
@@ -2363,7 +2422,12 @@ function panelState() {
       mics: mics.list, mic: config.mic ?? '', micAuto: mics.list.find((x) => x.id === mics.auto)?.name ?? '',
       download: NEEDS_MODEL && config.voice && !voiceReady() ? { status: voiceModel.status, pct: voiceModel.total ? Math.floor((voiceModel.done / voiceModel.total) * 100) : 0, size: sizeLabel() } : null,
     } : null,
-    sound: !!config.sound, actions: !!config.allowActions, skipAllow: !!config.skipAllow, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', codex: { ...codexState, models: codexModels(codexState) }, crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewRunnable, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, brief: { on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK }, focus: HANDS_OK ? { until: focusBlock?.until ?? null, task: focusBlock?.task ?? '', list: distractionList(), custom: !!config.distractions } : null, sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, secondBrain: brainState(), gameMode: HANDS_OK ? config.gameSidebar !== false : null,
+    sound: !!config.sound, actions: !!config.allowActions, skipAllow: !!config.skipAllow, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', codex: { ...codexState, models: codexModels(codexState) }, crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewRunnable, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, brief: { on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK },
+    alerts: (() => {
+      const a = { ...DEFAULT_ALERTS, ...(config.alerts || {}) };
+      return { ...a, kinds: ALERT_KINDS, quietOn: a.quietStart !== a.quietEnd };
+    })(),
+    focus: HANDS_OK ? { until: focusBlock?.until ?? null, task: focusBlock?.task ?? '', list: distractionList(), custom: !!config.distractions } : null, sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, secondBrain: brainState(), gameMode: HANDS_OK ? config.gameSidebar !== false : null,
     login: login.supported ? { on: login.on } : null,
     update: { available: update.available, installing: update.installing, checking: update.checking, result: update.result, page: update.page, done: update.done },
     intro: !!intro,
@@ -2512,7 +2576,7 @@ function onWriteTap() {
 async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
-  else if (id === 'stop') { const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); }
+  else if (id === 'stop') { const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); if (liveWatch?.on) liveWatch.stop(); }
   else if (id === 'new') {
     endIntro();
     freshSession('new'); menu();
@@ -2617,6 +2681,10 @@ async function onMenu(id, via) {
     else await updateJob(jid, { paused: what === 'pause' });
     scheduleJobs(); menu();
   }
+  else if (/^meeting:remove:[A-Za-z0-9-]+$/.test(id)) {
+    const mid = id.slice('meeting:remove:'.length);
+    await notes.remove(mid).then(() => refreshMeetings()).then(() => { panelNote('Meeting notes deleted.'); menu(); }).catch((e) => panelNote(String(e.message || e), true));
+  }
   // Learned skills, from the Abilities page's Skills tab: View opens the SKILL.md, Remove (asked first in the panel) deletes it.
   else if (/^skill:(view|forget):[a-z0-9-]+$/.test(id)) {
     const [, what, slug] = id.split(':');
@@ -2641,6 +2709,18 @@ async function onMenu(id, via) {
   else if (id === 'learnskills') { config.learnSkills = config.learnSkills === false; saveConfig(); if (!config.learnSkills) dropLearn(); menu(); }
   else if (id === 'morningbrief') { config.morningBrief = !config.morningBrief; saveConfig(); menu(); }
   else if (id === 'brieftodoist' && HANDS_OK) { config.briefTodoist = !config.briefTodoist; saveConfig(); menu(); }
+  else if (id === 'alertdnd') { config.alerts = { ...DEFAULT_ALERTS, ...(config.alerts || {}), dnd: !(config.alerts?.dnd) }; saveConfig(); menu(); }
+  else if (id.startsWith('alert:')) {
+    const kind = id.slice(6);
+    if (!ALERT_KINDS.some((k) => k.id === kind) && kind !== 'quiet') return;
+    const cur = { ...DEFAULT_ALERTS, ...(config.alerts || {}) };
+    if (kind === 'quiet') {
+      // Toggle quiet hours on (22–8) or off (same start/end = none).
+      const on = !(cur.quietStart === cur.quietEnd);
+      cur.quietStart = on ? 22 : 0; cur.quietEnd = on ? 8 : 0;
+    } else cur[kind] = cur[kind] === false;
+    config.alerts = cur; saveConfig(); menu();
+  }
   else if (id === 'focusstop') stopFocus(true);
   else if (id === 'distractions' && HANDS_OK) {
     const typed = await ask({ prompt: 'What distracts you? Sites or apps, separated by commas (empty for my usual list).', placeholder: distractionList().join(', ') });
@@ -2959,7 +3039,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   let m;
   try { m = JSON.parse(line); } catch { return; }
   if (m.type === 'menu') onMenu(m.id, m.via).catch((e) => console.error('menu', e));
-  else if (m.type === 'panel_open') { panelOpen = true; panelAt = Date.now(); logLine('panel_open', {}); if (VOICE_OK) send({ type: 'voice_mics' }); Promise.all([refreshAuth(), signedIn.get('local') && syncLocal(), tts().local && speech.checkLocal()]).catch(() => {}).finally(() => { panel(); refreshCatalogs(); }); refreshCodex(); }
+  else if (m.type === 'panel_open') { panelOpen = true; panelAt = Date.now(); logLine('panel_open', {}); send({ type: 'login_item' }); if (VOICE_OK) send({ type: 'voice_mics' }); Promise.all([refreshAuth(), signedIn.get('local') && syncLocal(), tts().local && speech.checkLocal(), refreshMeetings()]).catch(() => {}).finally(() => { panel(); refreshCatalogs(); }); refreshCodex(); }
   else if (m.type === 'diagnostics') { shellInfo?.(m); shellInfo = null; }
   else if (m.type === 'panel_closed') { panelOpen = false; logLine('panel_closed', { why: String(m.why ?? ''), ms: Date.now() - panelAt }); }
   else if (m.type === 'panel_key' && typeof m.provider === 'string' && typeof m.key === 'string') {
@@ -2976,6 +3056,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'panel_google_setup' && typeof m.clientId === 'string' && typeof m.clientSecret === 'string') setGoogleClient(m).catch((e) => console.error('google setup', e.message));
   else if (m.type === 'panel_google_login') signInGoogle().catch((e) => console.error('google login', e.message));
   else if (m.type === 'panel_google_logout') signOutGoogle().catch((e) => console.error('google logout', e.message));
+  else if (m.type === 'panel_meeting_remove' && typeof m.id === 'string') notes.remove(m.id).then(() => refreshMeetings()).then(() => { panelNote('Meeting notes deleted.'); panel(); }).catch((e) => panelNote(String(e.message || e), true));
   else if (m.type === 'answer') { pending.get(m.id)?.(m.text ?? null); pending.delete(m.id); }
   else if (m.type === 'ui_ready') {
     retired.then((notes) => { if (notes.length) { retired = Promise.resolve([]); say(`${notes.join(' ')} Do it on the Model page in ${PANEL}.`, 'concerned'); } });
@@ -3114,6 +3195,7 @@ async function runJob(j, { now = false } = {}) {
   } catch (e) {
     await markRun(j.id, { error: e.message });
     logLine('job_run', { id: j.id, error: String(e.message).slice(0, 120) });
+    alerts?.commandFailed?.({ id: j.id, title: j.title, code: 1 });
     if (now) throw e;
     return null;
   } finally { panel(); }
@@ -3141,6 +3223,64 @@ function scheduleJobs() {
   }, wait);
 }
 scheduleJobs();
+
+// Proactive alerts (alerts.mjs): meeting soon, battery, disk, failed watched jobs. Spoken when voice replies are on.
+const alerts = createAlerts({
+  getConfig: () => ({ ...DEFAULT_ALERTS, ...(config.alerts || {}) }),
+  listMeetings: async () => {
+    if (!config.googleEmail) return [];
+    try {
+      const token = await googleAccessToken();
+      const from = new Date();
+      const to = new Date(from.getTime() + 15 * 60_000);
+      return (await listEvents({ accessToken: token, from, to, max: 5 })).map((e) => ({ id: `${e.start}|${e.title}`, title: e.title, start: e.start }));
+    } catch { return []; }
+  },
+  speak: async (text) => {
+    if (!VOICE_ON()) { ui({ kind: 'say', text, mood: 'concerned' }); return; }
+    const v = speech.start();
+    try { v.say(text); v.end(); } catch { ui({ kind: 'say', text, mood: 'concerned' }); }
+  },
+  log: (kind, data) => logLine(kind, data),
+});
+alerts.start();
+
+// Overlay status strip: clock, next meeting, notes, jobs, battery — refreshed once a minute.
+async function pushStatusStrip() {
+  try {
+    const now = new Date();
+    const clock = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    let meeting = '';
+    if (config.googleEmail) {
+      try {
+        const token = await googleAccessToken();
+        const from = now;
+        const to = new Date(now.getTime() + 12 * 3600_000);
+        const ev = (await listEvents({ accessToken: token, from, to, max: 3 })).find((e) => e.start && !e.allDay);
+        if (ev?.start) {
+          const t = new Date(ev.start);
+          meeting = `Next: ${ev.title} ${t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+        }
+      } catch { /* signed out mid-tick */ }
+    }
+    const st = notes.status();
+    const notesBit = st.on ? `Notes · ${st.title || 'on'}` : '';
+    const due = listJobs().filter((j) => !j.paused && j.due != null && j.due - Date.now() < 3600_000).length;
+    const jobsBit = due ? `${due} job${due === 1 ? '' : 's'} soon` : '';
+    let battery = '';
+    try {
+      const { readBattery } = await import('./alerts.mjs');
+      const b = await readBattery();
+      if (b?.percent != null) battery = `${Math.round(b.percent)}%${b.charging ? ' ⚡' : ''}`;
+    } catch { /* no upower */ }
+    ui({ kind: 'status', clock, meeting, notes: notesBit, jobs: jobsBit, battery });
+  } catch (e) {
+    logLine('status_strip', { message: String(e?.message ?? e).slice(0, 120) });
+  }
+}
+setInterval(() => { pushStatusStrip().catch(() => {}); }, 60_000).unref?.();
+setTimeout(() => { pushStatusStrip().catch(() => {}); }, 2500).unref?.();
+
 // Saved connections come up a moment after launch, so their tools are ready when first asked for.
 if (mcp.status().some((s) => s.enabled)) setTimeout(() => mcp.ready().then(() => panel(), (e) => console.error('mcp', e)), 5000).unref?.();
 

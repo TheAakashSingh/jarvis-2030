@@ -27,6 +27,19 @@ assert.equal(redact('c:\\users\\jane\\Downloads', win), '~\\Downloads', 'Windows
 // Settings: secrets and names go, the rest (what's on, which model, the talk keys) stays.
 const cfg = scrubConfig({ provider: 'anthropic', userName: 'Jane', fishKey: 'abc', keys: { talk: ['control', 'option'], summon: 'Control+Alt+KeyS' }, sound: true, fishKeySaved: true, email: '' });
 assert.deepEqual(cfg, { provider: 'anthropic', userName: '<redacted>', fishKey: '<redacted>', keys: { talk: ['control', 'option'], summon: 'Control+Alt+KeyS' }, sound: true, fishKeySaved: true, email: '' });
+// New secrets from voice and Google: same scrub rules (key|token|secret|password|auth|cookie|name$|email).
+const cfg2 = scrubConfig({
+  elevenlabsKey: 'sk_test_abcdefghijklmnop', elevenlabsKeySaved: true, elevenVoice: 'kFCe7jyOkkYKzOgpe2u0',
+  googleClientId: '123.apps.googleusercontent.com', googleClientSecret: 'GOCSPX-secretvalue', googleEmail: 'a@example.com',
+  googleRefreshToken: '1//refresh',
+});
+assert.equal(cfg2.elevenlabsKey, '<redacted>');
+assert.equal(cfg2.googleClientSecret, '<redacted>');
+assert.equal(cfg2.googleEmail, '<redacted>');
+assert.equal(cfg2.googleRefreshToken, '<redacted>');
+assert.equal(cfg2.elevenVoice, 'kFCe7jyOkkYKzOgpe2u0', 'voice ids are not secrets');
+assert.equal(cfg2.googleClientId, '123.apps.googleusercontent.com', 'client ids are public');
+assert.equal(cfg2.elevenlabsKeySaved, true);
 
 // Long logs keep their newest lines, from a whole line.
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-diag-'));

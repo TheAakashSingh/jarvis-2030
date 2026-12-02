@@ -89,9 +89,9 @@ export const hasWakeWord = (platform) => platform === 'darwin' || needsVoiceMode
  *  helper is there (Jarvis sets JARVIS_HANDS to it). */
 export const hasHands = (platform, hands) => platform === 'darwin' || !!hands;
 
-/** Ask About an Area (the snap shortcut and menu item): the helper's area selection, on macOS and Windows.
- *  Linux has no hands helper yet, so none of the three below. */
-export const canSnap = (platform, hands) => platform === 'darwin' || (platform === 'win32' && !!hands);
+/** Ask About an Area (the snap shortcut and menu item): the helper's area selection. On Linux, only when
+ *  jarvis-hands is present (X11 / XWayland; pure Wayland can't move the pointer into other apps). */
+export const canSnap = (platform, hands) => platform === 'darwin' || ((platform === 'win32' || platform === 'linux') && !!hands);
 
 /** Circling something while holding the talk keys: the voice helper draws it, on macOS and Windows. */
 export const canCircle = (platform) => platform === 'darwin' || platform === 'win32';

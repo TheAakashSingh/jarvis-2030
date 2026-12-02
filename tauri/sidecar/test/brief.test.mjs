@@ -1,7 +1,7 @@
 // The morning briefing: when it goes with a request, and what it asks for. Run: npm test
 import assert from 'node:assert/strict';
 process.env.TZ = 'Europe/Berlin';
-const { briefDay, briefNote, TODOIST_TODAY } = await import('../brief.mjs');
+const { briefDay, briefNote, greetingByTime, TODOIST_TODAY } = await import('../brief.mjs');
 
 const at = (y, mo, d, h, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime();
 assert.equal(briefDay(at(2026, 11, 12, 9)), '2026-11-12');
@@ -13,7 +13,11 @@ const base = { on: true, lastDay: '2026-11-11', byVoice: true, now: at(2026, 11,
 const b = briefNote(base);
 assert.equal(b.day, '2026-11-12');
 assert.match(b.note, /first time Aakash has talked to you today/);
+assert.match(b.note, /Good morning, Aakash/);
 assert.match(b.note, /Then answer what they just said/);
+assert.match(greetingByTime(at(2026, 11, 12, 8), 'Aakash'), /Good morning/);
+assert.match(greetingByTime(at(2026, 11, 12, 15), 'Aakash'), /Good afternoon/);
+assert.match(greetingByTime(at(2026, 11, 12, 19), 'Aakash'), /Good evening/);
 assert.doesNotMatch(b.note, /Todoist/, 'no Todoist unless asked');
 assert.equal(briefNote({ ...base, lastDay: '2026-11-12' }), null, 'once a day');
 assert.equal(briefNote({ ...base, on: false }), null, 'off');

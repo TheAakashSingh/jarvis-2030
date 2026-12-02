@@ -42,12 +42,13 @@ assert.ok(hasVoice('darwin') && hasVoice('win32') && hasVoice('linux') && !hasVo
 assert.ok(!needsVoiceModel('darwin') && needsVoiceModel('win32') && needsVoiceModel('linux'));
 // The wake word (#97): Apple's speech on macOS, the Parakeet helper on Windows and Linux.
 assert.ok(hasWakeWord('darwin') && hasWakeWord('win32') && hasWakeWord('linux') && !hasWakeWord('freebsd'));
-// No hands helper on Linux yet: nothing reads or works other apps, no area snap, no circling.
+// Linux hands: off with no helper; on (and snap) when jarvis-hands is present. Circling stays Mac/Windows (voice helper).
 assert.ok(!hasHands('linux', '') && !canSnap('linux', '') && !canCircle('linux'));
+assert.ok(hasHands('linux', '/x/jarvis-hands') && canSnap('linux', '/x/jarvis-hands'));
 
-// Ask About an Area needs the helper's area selection: macOS, and Windows with the helper there.
+// Ask About an Area needs the helper's area selection: macOS always; Windows and Linux when the helper is there.
 assert.ok(canSnap('darwin', '') && canSnap('win32', 'C:\\Jarvis\\jarvis-hands.exe'));
-assert.ok(!canSnap('win32', '') && !canSnap('linux', '/x/jarvis-hands'));
+assert.ok(!canSnap('win32', '') && !canSnap('linux', ''));
 assert.ok(hasHands('darwin', '') && hasHands('win32', 'x') && !hasHands('win32', ''));
 assert.ok(canCircle('darwin') && canCircle('win32') && !canCircle('linux'));
 

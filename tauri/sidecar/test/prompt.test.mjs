@@ -137,7 +137,8 @@ console.log('prompt (live handoff) tests: passed');
 {
   const at = side.indexOf('\nSpeed: '), ownCode = side.indexOf('\nOn screen or in an app: ');
   assert.ok(ownCode > at && ownCode < side.indexOf('\nSeveral things in one request'), 'right after Speed, where the tools are described');
-  assert.match(side, /\nOn screen or in an app: [^\n]*use the screen tools \(take_screenshot, read_window, open, act_in_app, draw\) directly[^\n]*never read, search or run commands on Jarvis's own code or tool definitions/, 'no reading its own source first');
+  assert.match(side, /\nOn screen or in an app: [^\n]*use the screen tools directly[^\n]*never read, search or run commands on Jarvis's own code or tool definitions/, 'no reading its own source first');
+  assert.match(side, /watch_screen first/, 'multi-step screen work uses live watch');
 }
 console.log('prompt (own code) tests: passed');
 

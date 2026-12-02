@@ -39,11 +39,14 @@ for (const type of AGENT_TYPES.filter((t) => t !== 'operator')) {
 // The operator: a long task in other apps, handed over from a Live call. It gets the same screen tools the chat has
 // (act_in_app with its own allowActions and Allow prompts), and nothing that edits files, runs commands or draws.
 assert.ok(AGENT_TYPES.includes('operator'));
-assert.deepEqual(toolsFor('operator', [...all, { name: 'read_window' }, { name: 'list_windows' }]).map((t) => t.name).sort(), ['act_in_app', 'list_windows', 'open', 'read_window', 'take_screenshot']);
+assert.deepEqual(
+  toolsFor('operator', [...all, { name: 'read_window' }, { name: 'list_windows' }, { name: 'watch_screen' }, { name: 'stop_watching' }]).map((t) => t.name).sort(),
+  ['act_in_app', 'list_windows', 'open', 'read_window', 'stop_watching', 'take_screenshot', 'watch_screen'],
+);
 {
   const s = agentSystem('operator', { dir: '/x/job', userName: 'Ken' });
   assert.ok(!/can't see the screen/.test(s), 'the operator can see the screen');
-  assert.match(s, /take_screenshot after each step/);
+  assert.match(s, /watch_screen first/);
   assert.match(s, /Ken wants an answer, not a file/, 'it reports back instead of making files');
 }
 assert.deepEqual(toolsFor('hacker', all), [], 'an unknown type gets nothing');

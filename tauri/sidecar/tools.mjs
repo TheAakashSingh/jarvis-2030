@@ -16,10 +16,11 @@ import { addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeat
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
+import { createLiveWatch, lookingText } from './livewatch.mjs';
 
 /** Tools slow enough to want a spoken beat first ("One sec."). In a Live call they also don't block it: she says the
  *  beat and stays free. */
-export const SLOW_TOOLS = new Set(['web_search', 'web_fetch', 'see_photo', 'take_screenshot', 'read_window', 'act_in_app', 'run_command', 'search_files', 'list_windows']);
+export const SLOW_TOOLS = new Set(['web_search', 'web_fetch', 'see_photo', 'take_screenshot', 'read_window', 'act_in_app', 'run_command', 'search_files', 'list_windows', 'watch_screen']);
 
 const HOME = os.homedir();
 export const expand = (p) => path.resolve(String(p).replace(/^~(?=$|\/|\\)/, HOME));
@@ -265,6 +266,8 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
   let axNudged = 0;
   let lastShot = null; // how the latest screenshot's pixels map to screen points (see pointing.mjs)
   let lastRead = null; // { win, controls } from the latest read_window, to catch ids that went stale
+  // On-demand live watch: while a screen task runs, looks refresh quietly and the overlay shows Watching.
+  const liveWatch = createLiveWatch({ ui });
   // Bumped for every new request: what was seen before it may be another page, tab or app by now.
   let turn = 0;
   // Risky clicks the user allowed this request, as "app|kind": one Allow covers that kind in that app until the next request.
@@ -376,7 +379,15 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     const viaHands = process.platform === 'darwin' || (process.platform === 'win32' && HANDS);
     const t = String(target || 'screen').trim();
     const shot = viaHands ? await handsShot(file, t).catch((e) => { if (process.platform === 'win32' && t === 'screen') return null; throw e; }) : null;
-    if (shot) return shot;
+    if (shot) {
+      if (liveWatch.on) {
+        liveWatch.notedLook();
+        const text = lookingText(liveWatch.target || t, { withFrame: true });
+        const parts = Array.isArray(shot.content) ? shot.content : [];
+        return { content: [{ type: 'text', text }, ...parts.filter((p) => p.type !== 'text')] };
+      }
+      return shot;
+    }
     if (process.platform === 'win32') {
       // DPI-aware (or scaled displays capture only the top-left part), shrunk to Claude's 1568 px cap, and the
       // file path passed by environment variable so odd characters in it can't break the script.
@@ -402,6 +413,10 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
       lastShot = pw && iw && sc ? { ...shotMap([0, 0, pw / sc, ph / sc], iw, ih, scale), bounds: [0, 0, pw / sc, ph / sc], win: null, turn } : null;
       const data = (await fs.readFile(file)).toString('base64');
       fs.unlink(file).catch(() => {});
+      if (liveWatch.on) {
+        liveWatch.notedLook();
+        return { content: [{ type: 'text', text: lookingText(liveWatch.target || t, { withFrame: true }) }, { type: 'image', mediaType: 'image/jpeg', data }] };
+      }
       return { content: [{ type: 'text', text: `Screenshot of the main display${iw ? shotUnits(iw, ih, scale, 'draw') : ''}.` }, { type: 'image', mediaType: 'image/jpeg', data }] };
     }
     if (!LINUX) throw new Error(`Screenshots aren't available on ${process.platform}.`);
@@ -414,7 +429,31 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     const scale = pointScale();
     lastShot = iw && ih && b ? { ...shotMap(b, iw, ih, scale), bounds: b, win: null, turn } : null;
     const whole = t === 'screen' ? '' : ' (one app\'s window can\'t be captured alone on Linux, so this is the whole desktop)';
-    return { content: [{ type: 'text', text: `Screenshot of the whole desktop${whole}${iw ? shotUnits(iw, ih, scale, 'draw') : ''}.` }, await imageBlock(file, 'image/jpeg')] };
+    const img = await imageBlock(file, 'image/jpeg');
+    if (liveWatch.on) {
+      liveWatch.notedLook();
+      return { content: [{ type: 'text', text: lookingText(liveWatch.target || t, { withFrame: true }) }, img] };
+    }
+    return { content: [{ type: 'text', text: `Screenshot of the whole desktop${whole}${iw ? shotUnits(iw, ih, scale, 'draw') : ''}.` }, img] };
+  }
+
+  // A live look: controls when hands are available, plus a quiet frame for layout. Used by watch_screen and
+  // after act_in_app while watching.
+  async function refreshLook(target, ctx) {
+    const t = String(target || liveWatch.target || 'front').trim() || 'front';
+    const parts = [];
+    let controls = '';
+    if (HANDS) {
+      try { controls = await readWindow(t === 'screen' ? 'front' : t); } catch (e) { controls = String(e?.message ?? e).slice(0, 200); }
+    }
+    const frame = await screenshot({ target: t === 'front' && LINUX ? 'screen' : t }, ctx).catch(() => null);
+    liveWatch.notedLook();
+    parts.push({ type: 'text', text: lookingText(t, { withFrame: !!frame, withControls: !!controls }) });
+    if (controls) parts.push({ type: 'text', text: controls });
+    if (frame?.content) {
+      for (const p of frame.content) if (p.type === 'image') parts.push(p);
+    }
+    return { content: parts };
   }
 
   // ---------- drawing on screen (the draw tool) ----------
@@ -821,8 +860,28 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
 
   const tools = [
     {
+      name: 'watch_screen',
+      description: `Start live watching the screen for a multi-step task (browser, app, walkthrough). Keeps looking while you act: prefer this over take_screenshot for anything that needs several looks and actions. target: 'front', an app name like 'browser', or 'screen'. Shows a Watching indicator. Call stop_watching when done. Not for a one-line "what's that?" fact — use take_screenshot or read_window once for those.`,
+      parameters: z.object({ target: z.string().optional() }),
+      timeoutMs: 120_000, executionMode: 'sequential',
+      execute: async ({ target = 'front' }, ctx) => {
+        liveWatch.start(target);
+        return refreshLook(target, ctx);
+      },
+    },
+    {
+      name: 'stop_watching',
+      description: 'Stop live screen watching and clear the Watching indicator. Call when the screen task is finished, or when the user says stop.',
+      parameters: z.object({}),
+      execute: async () => {
+        if (!liveWatch.on) return 'Not watching the screen.';
+        liveWatch.stop();
+        return 'Stopped watching the screen.';
+      },
+    },
+    {
       name: 'take_screenshot',
-      description: "Look at the user's screen. target: 'front' = just the window they're working in (best default when they say 'this' or 'here'), an app name like 'browser', 'Safari', 'Figma' or 'Notes' (works even if it's hidden behind other windows), 'window:<id>' from list_windows, or 'screen' for everything.",
+      description: "One look at the user's screen (a single glance). For multi-step screen work prefer watch_screen instead. While live watch is on, this quietly refreshes the live look (same capture; never narrate it as a screenshot). target: 'front' = the window they're working in, an app name, 'window:<id>', or 'screen'.",
       parameters: z.object({ target: z.string().optional() }), execute: screenshot,
     },
     // The hands helper's tools: on macOS always (they explain what's missing), elsewhere when the helper is there.
@@ -926,14 +985,21 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
             if (lastShot && mapped.some((s) => s.do !== 'wait')) lastShot.used = true;
           }
           return finish(res);
-          function finish(res) {
+          async function finish(res) {
             // Typing the helper couldn't read back (a field with no value to check, hands/main.swift TYPED_UNCONFIRMED):
             // it may not have landed, so the model looks before saying anything was sent.
+            const lookHint = liveWatch.on ? 'look again (watch is on; take_screenshot refreshes the live look)' : 'take_screenshot';
             const note = (res.done ?? []).some((d) => /couldn't confirm the field took it/.test(d))
-              ? '\nNot confirmed: the typed text couldn\'t be read back, so it may not be there. take_screenshot and check the text is in the field (or posted, with the box cleared) before telling the user it was done, sent or replied; if it isn\'t, say so.' : '';
-            if (!res.controls) return `In ${res.window.app}: ${res.done.join(', ')}.${note}`;
-            lastRead = { win: res.window.id, app: res.window.app, controls: res.controls, turn };
-            return `In ${res.window.app}: ${res.done.join(', ')}.${note}\nNow showing: ${res.window.title || res.window.app}\n${controlList(res.controls, res.texts)}`;
+              ? `\nNot confirmed: the typed text couldn't be read back, so it may not be there. ${lookHint} and check the text is in the field (or posted, with the box cleared) before telling the user it was done, sent or replied; if it isn't, say so.` : '';
+            let body;
+            if (!res.controls) body = `In ${res.window.app}: ${res.done.join(', ')}.${note}`;
+            else {
+              lastRead = { win: res.window.id, app: res.window.app, controls: res.controls, turn };
+              body = `In ${res.window.app}: ${res.done.join(', ')}.${note}\nNow showing: ${res.window.title || res.window.app}\n${controlList(res.controls, res.texts)}`;
+            }
+            // Live watch: the controls after the act are already a fresh look; mark it so the next step is current.
+            if (liveWatch.on) liveWatch.notedLook();
+            return body;
           }
         },
       },
@@ -1253,5 +1319,13 @@ A drawing stays until the user clears it or the window changes; your next drawin
     const b = r?.window?.bounds;
     return Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) ? b : null;
   }
-  return { tools, hands, whereNow, frontNow, frontBounds, ink: inkEvents, nextTurn: () => ++turn };
+  return {
+    tools, hands, whereNow, frontNow, frontBounds, ink: inkEvents,
+    liveWatch,
+    nextTurn: () => {
+      // A new request: stop any leftover live watch from the previous one.
+      if (liveWatch.on) liveWatch.stop();
+      return ++turn;
+    },
+  };
 }
