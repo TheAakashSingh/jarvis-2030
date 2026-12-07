@@ -57,6 +57,8 @@ import { DEFAULT_VOICE, FISH_CHOICES } from './fish.mjs';
 import { ELEVEN_DEFAULT_VOICE, isElevenVoiceId } from './elevenlabs.mjs';
 import { authUrl, emailFromIdToken, exchangeCode, isGoogleClientId, isGoogleClientSecret, listEvents, listenForCode, pkce, refreshAccess } from './googleauth.mjs';
 import { ALERT_KINDS, DEFAULT_ALERTS, createAlerts } from './alerts.mjs';
+import { DUTY_MINS, DEFAULT_DUTY_MINS, canDutyTick, dutyKindPattern, dutyQuiet, dutyRunText, listenDutyMins, pickDutyCandidate } from './duty.mjs';
+import { allows as trustAllows, clearDeny, deny as trustDeny, denied as trustDenied, listTrust, record as trustRecord, trustedCount } from './trust.mjs';
 import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
@@ -148,6 +150,8 @@ const DEFAULTS = {
   studioVoices: {}, // look → its VoiceStudio voice (a saved profile id; none: the selected engine's default voice)
   fishModel: FISH_CHOICES[0].id, // Drama 3 (most expressive) or S2.1 Pro (natural pace, cheaper)
   alerts: { ...DEFAULT_ALERTS }, // proactive spoken alerts (alerts.mjs): meeting soon, command fail, battery, disk
+  dutyOn: false, // Duty Officer: propose work on a timer, ask before changes
+  dutyMins: DEFAULT_DUTY_MINS, // minutes between Duty looks
 };
 const LINUX = process.platform === 'linux';
 // Linux: "x11" or "wayland" (the app says which). Wayland keeps apps from seeing the pointer over other apps and
@@ -741,7 +745,8 @@ const notes = createNotes({
   dataDir: DATA_DIR,
   transcribe: (file) => transcribeNotes(file),
   summarize: async (meeting) => (await oneShot({ ...(await sideRoute()), system: 'Write the meeting notes from this transcript: the key points, decisions, and action items with owners, in short bullets. Only what was said.', text: meeting.text })).text,
-  isSpeaking: () => !!speech.playing?.(),
+  // TTS stream open, or the overlay still playing / waiting to report reply_said — don't transcribe our own voice.
+  isSpeaking: () => !!speech.playing?.() || !!saidPending,
   log: (kind, data) => logLine(kind, data),
 });
 tools.push(...createNotesTools({
@@ -868,7 +873,9 @@ ${replyStyle()}Your body does the acting: to act out a feeling, start your reply
 Lead with the answer: the fact, number, pick or result they asked for, then only the context that makes it useful, then stop. A count or total gathered over several pages, files or results: note each one's count in a few words as you go ("Page 1: two."), add those up, and check the total you lead with against the items you then name. No opener about checking, looking or searching ("Let me see…", "I found…", "I'll take a screenshot…")${VOICE_ON() ? ', apart from the one short beat before something slow' : ''}. When live watch is on, say you're looking or watching — never "taking a screenshot".
 After using a tool, never repeat what you already said; only add what's new.
 Speed: ${userName} is waiting, so get them the result in the fewest, quickest steps. Act straight away rather than announcing a plan or asking whether to start. Every tool call is a round trip: calls that don't depend on each other go in the same turn (they run in parallel), and a whole task in one act_in_app or draw call. Take the direct route: open a link (a search results page, a deep link into an app) instead of clicking through menus or typing into a search box. To point at or click something whose exact words you know (the user said them, or you've seen them), use draw or act_in_app click_text with that text right away, with no read_window or screenshot first; don't guess words you haven't seen ("the settings icon"), look first. Read pages from read_window and act_in_app results; screenshot only for what words can't show (images, layout, colours), and only the app you need ("my browser", "Figma"), not the whole screen. Check that things worked from the results you already have, not with extra calls, and stop when the request is done: no extra steps, offers or recaps. After a click that sends something (Reply, Send, Post, Comment, Submit), take_screenshot and check the result (the text is posted, the box is cleared) before you say it's done; never say you replied, sent or posted without that look.
-On screen or in an app: when asked to do something there, use the screen tools directly; never read, search or run commands on Jarvis's own code or tool definitions to work out how they behave (even when that code is in their files): each tool's description is all you need. Multi-step screen work (browser, fill a form, walkthrough, "do this on the page"): call watch_screen first, then act_in_app and draw in a loop, refreshing with take_screenshot only as a quiet live look (never say "screenshot"); call stop_watching when done. A one-line "what's that?" fact: one take_screenshot or read_window is enough — no watch.${MAC ? ' On a Mac, shortcuts use cmd (cmd+a, cmd+right), never control.' : ''}${HANDS_OK ? `
+On screen or in an app: when asked to do something there, use the screen tools directly; never read, search or run commands on Jarvis's own code or tool definitions to work out how they behave (even when that code is in their files): each tool's description is all you need. Multi-step screen work (browser, fill a form, walkthrough, "do this on the page"): call watch_screen first, then act_in_app and draw in a loop, refreshing with take_screenshot only as a quiet live look (never say "screenshot"); call stop_watching when done. A one-line "what's that?" fact: one take_screenshot or read_window is enough — no watch.
+Build–test–fix like a human on this desktop: when ${userName} wants something built or fixed in Cursor (or another editor) and then checked in the browser, stay on watch_screen and work the loop yourself — don't stop after the first prompt. Open Cursor, put the brief in its chat/agent input, send it, then watch that window until the reply or edit run looks finished (Composer/agent idle, files saved, no "Generating"). Next open Chrome (or their browser), go to the app/page under test, click through the flows they care about, and look for wrong UI, broken layout, missing copy, or failed actions. If anything is off, go back to Cursor with a concrete fix prompt (what you saw, where, what to change), wait for that run to finish, re-test in the browser, and repeat until it looks right or you're stuck — then say what's left. Prefer this loop over narrating a plan; use send_agent with type operator only when they ask for a background agent or the job will run for many minutes hands-off.${MAC ? ' On a Mac, shortcuts use cmd (cmd+a, cmd+right), never control.' : ''}${HANDS_OK ? `
+Duty Officer (when live state says Duty is on): proposals arrive as system turns after ${userName} Allowed them — do that approved brief; do not start a new Duty task without Allow. Trusted safe tool steps may skip Allow after enough Approvals; anything that deletes, pays, sends, signs out or force-pushes always asks. After a Duty run that taught a repeatable how-to, save_skill when Learn Skills is on.
 Filling something in from what you know about ${userName} ("fill this in", "based on what you know about me", a form or a doc with blank lines): read_window that app once to list the blank fields by their labels (a screenshot only if it shows no words). Answer each from the memory section first, else from their second brain with read_file and search_files (its index first, then the note it points to; not run_command), never a guess. Type the exact value as you found it, never shortened or made up; when notes give different names, use the one on their business context card. Then fill them yourself, without asking about each field: a form field with fill; a line in a document like "Name:" with click_text on the label, key end, then type a space and the value; an answer that goes on the line below its question (a question, then a "-" or empty line) with click_text on the question, key down, key end, then type the value; never click_text a single character like "-" (every dash on the page matches it): click the question, then key down; if click_text can't find the words, take_screenshot once and click_at that spot instead; one field per act_in_app call, and check its result shows the value before the next (no screenshot needed, except on a page drawn without readable text like Google Docs, where one take_screenshot at the end checks them all). Never select all or delete what's already there to fill it in. At the end, ask only for the fields you couldn't find, in one short question.` : ''}
 Several things in one request ("do x, then y, then z", numbered steps): do every one, in the order given. Parallel calls are listed in the order given (calls that change things, like opening a page or app or acting in one, run in the order you list them). If a step is blocked, refused or fails, still do the ones after it that don't depend on it, then say which step didn't happen and why. With 3 or more parts, also show them with plan_steps (see its description): it only ever rides along with other tool calls, so it costs no extra time. Before your final reply, check from the tool results that each step was really done.
 A cookie or consent banner, sign-up pop-up or "open in app" prompt in the way of the task: close it and carry on (for cookies pick the reject or essential-only option, else close; never accept on their behalf), and mention it in a few words. Don't stop to ask about it.
@@ -901,6 +908,7 @@ const livePrompt = (context = '') => {
   const open = commitmentsText(), done = doneTodayText(), working = agents.liveText(), scheduled = jobsText(fmtWhen), learned = skillIndex(), linked = mcp.liveText();
   const turn = `Live state (current as of this moment):
 ${frontNow ? `${frontNow}\n` : ''}${focusLine()}${crewLine()}${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it). Seeing the screen is not affected: take_screenshot and read_window only look, so use them whenever you're asked what's on screen`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}
+${config.dutyOn ? `- Duty Officer: on; looks every ${listenDutyMins(config.dutyMins)} min; asks before changes; ${trustedCount()} trusted safe pattern${trustedCount() === 1 ? '' : 's'}.` : ''}
 ${VOICE_OK ? `- Voice: ${!config.voice ? 'off' : voiceReady() ? `on; ${HOTKEYS_OK ? `${userName} holds ${talkWords()} to talk` : `${userName} presses the key they bound to ${BIND.talk} to start talking and again to send (a pause sends too)`}${config.autoListen ? (config.listenEvery ? `. Auto-listen is on for every reply: after each spoken reply the mic opens by itself for ${listenSecs()} seconds, so they can just keep talking` : '. Auto-listen is on: when your reply to a spoken question ends with a question, the mic opens by itself for their answer') : ''}${!WAKE_OK ? '. There is no wake word on this computer: to talk they use the talk keys' : ''}${WAKE_OK && config.wakeWord ? `. Wake word is on: ${userName} can also say "Hey ${wakeName(config)}" to start talking hands-free, and what they say right after it is the request (a request that still starts with "Hey ${wakeName(config)}" is them waking you, not calling you by another name: never correct it)${config.wakeName ? ` (they chose "${config.wakeName}" as the wake word; your own name is unchanged)` : ''}` : ''}` : `on, but the speech model isn't downloaded yet (${voiceModel.status === 'downloading' ? 'downloading now' : `the Listening page in ${PANEL}`})`}.` : ''}
 - Shortcuts: ${HOTKEYS_OK ? `${keys().write ? `type a question to you: a quick tap of ${writeWords()} (press both and let go), which opens a text field beside the cursor (Enter sends, Shift+Enter adds a line, Esc or another tap closes it)` : `the tap that opens a text field to type a question is turned off (the Ask button in ${PANEL} still opens it; the Shortcuts page there turns the tap back on)`}; show or hide you ${keyWords(keys().summon)}` : `on this Wayland desktop no app can have global shortcuts, so ${userName} binds keys to these commands in their desktop's keyboard settings: ${BIND.summon} (show or hide you), ${BIND.ask} (ask you), ${BIND.list} (the list), ${BIND.talk} (talk) and ${BIND.panel} (the panel)`}${SNAP_OK ? `; ask about an area ${keyWords(keys().snap)}` : ''}${CIRCLE_OK ? `; ${circleHow()}` : ''}${HOTKEYS_OK ? `; show the list ${keyWords(keys().list)}` : ''}.${HANDS_OK ? '' : ' Asking about an area, reading app windows, finding things on screen by their words and working other apps need the Jarvis app, which isn\'t running here; draw there with x, y from a screenshot.'}`;
   const memory = `${open ? `Open commitments:\n${open}` : 'No open commitments.'}${done ? `\nDone today (ticked off on the list or by you; still shown struck through until midnight):\n${done}` : ''}
@@ -2427,6 +2435,7 @@ function panelState() {
       const a = { ...DEFAULT_ALERTS, ...(config.alerts || {}) };
       return { ...a, kinds: ALERT_KINDS, quietOn: a.quietStart !== a.quietEnd };
     })(),
+    duty: { on: !!config.dutyOn, mins: listenDutyMins(config.dutyMins), choices: DUTY_MINS, trusted: trustedCount(), blocked: listTrust().filter((t) => t.deny).length },
     focus: HANDS_OK ? { until: focusBlock?.until ?? null, task: focusBlock?.task ?? '', list: distractionList(), custom: !!config.distractions } : null, sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, secondBrain: brainState(), gameMode: HANDS_OK ? config.gameSidebar !== false : null,
     login: login.supported ? { on: login.on } : null,
     update: { available: update.available, installing: update.installing, checking: update.checking, result: update.result, page: update.page, done: update.done },
@@ -2708,6 +2717,20 @@ async function onMenu(id, via) {
   else if (id === 'askconnect') await typeToAsk({ value: 'Connect my ' });
   else if (id === 'learnskills') { config.learnSkills = config.learnSkills === false; saveConfig(); if (!config.learnSkills) dropLearn(); menu(); }
   else if (id === 'morningbrief') { config.morningBrief = !config.morningBrief; saveConfig(); menu(); }
+  else if (id === 'duty') {
+    config.dutyOn = !config.dutyOn;
+    if (config.dutyOn && config.skipAllow) { config.skipAllow = false; }
+    saveConfig(); menu(); scheduleDuty();
+    say(config.dutyOn
+      ? "Duty Officer is on. I'll propose work and ask before changes; trusted safe steps can skip later."
+      : 'Duty Officer is off.', config.dutyOn ? 'determined' : 'happy');
+  }
+  else if (id.startsWith('dutymins:') && DUTY_MINS.includes(Number(id.slice(9)))) { config.dutyMins = Number(id.slice(9)); saveConfig(); menu(); scheduleDuty(); }
+  else if (id === 'dutyclear') {
+    for (const t of listTrust().filter((x) => x.deny)) await clearDeny(t.id);
+    menu();
+    say('Cleared blocked Duty items. I may propose them again.', 'happy');
+  }
   else if (id === 'brieftodoist' && HANDS_OK) { config.briefTodoist = !config.briefTodoist; saveConfig(); menu(); }
   else if (id === 'alertdnd') { config.alerts = { ...DEFAULT_ALERTS, ...(config.alerts || {}), dnd: !(config.alerts?.dnd) }; saveConfig(); menu(); }
   else if (id.startsWith('alert:')) {
@@ -3223,6 +3246,87 @@ function scheduleJobs() {
   }, wait);
 }
 scheduleJobs();
+
+
+// Duty Officer: every dutyMins, propose one task and ask Allow / Not now / Never this before any work.
+let dutyTimer = null, dutyProposing = false;
+const dutySnoozed = new Map(); // key → until ms
+function dutySnooze(key, ms = 6 * 3600_000) { dutySnoozed.set(key, Date.now() + ms); }
+function dutySnoozeActive(key, now = Date.now()) {
+  const until = dutySnoozed.get(key);
+  if (until == null) return false;
+  if (until <= now) { dutySnoozed.delete(key); return false; }
+  return true;
+}
+async function listDutyMeetings() {
+  if (!config.googleEmail) return [];
+  try {
+    const token = await googleAccessToken();
+    const from = new Date();
+    const to = new Date(from.getTime() + 2 * 3600_000);
+    return (await listEvents({ accessToken: token, from, to, max: 5 })).map((e) => ({ id: `${e.start}|${e.title}`, title: e.title, start: e.start, summary: e.title }));
+  } catch { return []; }
+}
+async function dutyTick() {
+  if (!config.dutyOn || onboarding) return;
+  const quiet = dutyQuiet({ ...DEFAULT_ALERTS, ...(config.alerts || {}) });
+  const gates = {
+    dutyOn: !!config.dutyOn, quiet, proposing: dutyProposing,
+    busy, queued, voice: voiceBusy, barOpen: !!barAsk, onboarding, intro: !!intro, loggingIn: !!loggingIn,
+    asking: pending.size > 0, saidPending, autoListen: !!autoTurn,
+  };
+  if (!canDutyTick(gates)) return;
+  const snoozed = new Set([...dutySnoozed.keys()].filter((k) => dutySnoozeActive(k)));
+  const cand = pickDutyCandidate({
+    commitments: openCommitments(),
+    meetings: await listDutyMeetings(),
+    facts: listFacts(),
+    snoozed,
+    denied: (key) => trustDenied(key),
+  });
+  if (!cand) return;
+  const kindPat = dutyKindPattern(cand);
+  dutyProposing = true;
+  try {
+    if (!trustAllows(kindPat)) {
+      const answer = await ask({
+        prompt: `Duty: ${cand.title}`,
+        placeholder: 'Allow me to work on this?',
+        choices: ['Allow', 'Not now', 'Never this'],
+      });
+      if (answer == null) { dutySnooze(cand.key); return; }
+      const raw = String(answer);
+      if (/^never\b/i.test(raw)) {
+        await trustDeny(cand.key);
+        await trustRecord(kindPat, false);
+        logLine('duty', { action: 'never', key: cand.key });
+        return;
+      }
+      if (!isYes(raw)) {
+        dutySnooze(cand.key);
+        logLine('duty', { action: 'snooze', key: cand.key });
+        return;
+      }
+      await trustRecord(kindPat, true);
+    }
+    logLine('duty', { action: 'allow', key: cand.key, kind: cand.kind });
+    enqueue(dutyRunText(cand, { userName }));
+  } finally {
+    dutyProposing = false;
+    menu();
+  }
+}
+function scheduleDuty() {
+  clearTimeout(dutyTimer);
+  if (!config.dutyOn) return;
+  const wait = Math.max(5_000, listenDutyMins(config.dutyMins) * 60_000);
+  dutyTimer = setTimeout(async () => {
+    await dutyTick().catch((e) => console.error('duty', e));
+    scheduleDuty();
+  }, wait);
+  dutyTimer.unref?.();
+}
+scheduleDuty();
 
 // Proactive alerts (alerts.mjs): meeting soon, battery, disk, failed watched jobs. Spoken when voice replies are on.
 const alerts = createAlerts({

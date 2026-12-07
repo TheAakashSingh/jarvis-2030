@@ -32,6 +32,7 @@ console.log('about tests: passed');
 for (const t of [mac, win, linux]) {
   assert.match(t, /Memory: two tabs, What I Remember[^]*and Commitments \(/);
   assert.match(t, /Abilities: three tabs, Skills \(how-tos you learned, each with View[^]*Learn Skills on the General page[^]*Connections \([^]*and Routines \(Morning Briefing/);
+  assert.match(t, /Duty Officer \(always-on: proposes the next task and asks Allow/);
   assert.ok(!/, (Routines|Connections) \(/.test(t.slice(t.indexOf('Then the settings pages'))), 'not settings pages any more');
   assert.match(t, /Scheduled Jobs: work a background agent does at set times, made by asking you \(schedule_job\)[^]*Run Now, Pause or Resume, and Remove/);
   assert.match(t, /Connections \(apps and services you use through their MCP servers[^]*only added by asking you[^]*the button Connect an App/);

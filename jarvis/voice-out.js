@@ -68,6 +68,11 @@
     s.onended = () => { live = live.filter((x) => x !== s); };
   };
 
+  // True while this reply still has audio on the timeline. Prefer endAt over live.length: between chunks
+  // onended can empty live while more audio is scheduled, and a suspended context used to look "finished"
+  // and open the mic over Jarvis's own voice.
+  const sounding = () => !!id && !!ac && endAt > 0 && ac.currentTime < endAt - 0.02;
+
   R.voiceOut = {
     handle(m) {
       if (m.stop) return stop();
@@ -76,14 +81,14 @@
         feels.get(m.id).push([m.at ?? 0, m.feel]);
         return;
       }
-      if (m.end) { // the last chunk is already scheduled
+      if (m.end) { // the last chunk is already scheduled — keep playing until endAt
         isOver(m.id);
         if (m.id === id && m.chars > 20 && secs > 1) rate = Math.min(30, Math.max(8, rate * 0.6 + (m.chars / secs) * 0.4));
         return;
       }
       if (m.pcm) play(m);
     },
-    playing: () => !!ac && ac.state === 'running' && live.length > 0 && ac.currentTime < endAt + 0.05,
+    playing: () => sounding(),
     cps: () => rate,
     // The feeling in what's being said right now (null: none, or nothing playing).
     feel() {
@@ -98,8 +103,13 @@
       return f;
     },
     lead: () => lead,
-    // That reply has nothing left to play: its end arrived (or it was stopped), and nothing is still sounding.
-    finished(rid) { return !this.playing() && (!rid || over.has(rid)); },
+    // That reply has nothing left to play: its end arrived (or it was stopped), and its scheduled audio has run out.
+    // A rid still waiting for its first chunk (or mid-stream, end not in yet) is not finished.
+    finished(rid) {
+      if (rid && id === rid) return over.has(rid) && !sounding();
+      if (rid) return over.has(rid);
+      return !sounding();
+    },
     // Smoothed RMS, roughly 0 (quiet) to 1 (loud speech).
     level() {
       if (!this.playing()) return (lv = 0);

@@ -139,6 +139,9 @@ console.log('prompt (live handoff) tests: passed');
   assert.ok(ownCode > at && ownCode < side.indexOf('\nSeveral things in one request'), 'right after Speed, where the tools are described');
   assert.match(side, /\nOn screen or in an app: [^\n]*use the screen tools directly[^\n]*never read, search or run commands on Jarvis's own code or tool definitions/, 'no reading its own source first');
   assert.match(side, /watch_screen first/, 'multi-step screen work uses live watch');
+  assert.match(side, /Build–test–fix like a human/, 'Cursor→browser fix loop is in the system prompt');
+  assert.match(side, /Duty Officer \(when live state says Duty is on\)/, 'Duty Officer rules are in the system prompt');
+  assert.match(side, /config\.dutyOn \? `- Duty Officer: on/, 'live state names Duty when on');
 }
 console.log('prompt (own code) tests: passed');
 

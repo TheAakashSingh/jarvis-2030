@@ -922,8 +922,19 @@
         toggle('Do not disturb', 'Silence every alert until you turn this off.', !!a.dnd, () => act('alertdnd'), 'alertdnd'),
         toggle('Quiet hours', 'No alerts from 10 pm to 8 am.', !!a.quietOn, () => act('alert:quiet'), 'alert:quiet'),
         ...(a.kinds || []).map((k) => toggle(k.label, k.hint, a[k.id] !== false, () => act(`alert:${k.id}`), `alert:${k.id}`))) : null,
+      dutyGroup(),
       jobGroup(),
     ] };
+  }
+  function dutyGroup() {
+    const d = state.duty;
+    if (!d) return null;
+    return group('Duty Officer', 'I stay on watch, propose the next task, and ask before any change. Safe steps I\'ve been allowed often can skip asking later; risky ones always ask.', null,
+      toggle('Duty Officer', d.on ? `Looking every ${d.mins} min${d.trusted ? ` · ${d.trusted} trusted` : ''}${d.blocked ? ` · ${d.blocked} blocked` : ''}.` : 'Off — turn on to have me propose work.', !!d.on, () => act('duty'), 'duty'),
+      d.on && d.choices ? picks('How often I look', d.choices.map((m) => [String(m), `${m} min`]), String(d.mins), (x) => act(`dutymins:${x}`), 'dutymins') : null,
+      d.blocked ? el('div', { className: 'setting' },
+        el('span', {}, 'Blocked proposals', el('small', { textContent: `${d.blocked} you said Never this to` })),
+        link('Clear', () => act('dutyclear'), { k: 'dutyclear', aria: 'Clear blocked Duty proposals' })) : null);
   }
   // Work an agent does at set times. They're made by asking (schedule_job); here they're run, paused or removed.
   function jobGroup() {
@@ -1419,7 +1430,7 @@
       fallbacks: { on: true, slots: ['gemini:gemini-3.8-flash', ''], limited: [{ label: 'Claude', until: at + 40 * 60e3 }], using: 'gemini:gemini-3.8-flash' },
       // Effort per slot: '' is automatic (low); computer use is set to High, and backup 1 (Gemini, which only thinks at High) too.
       efforts: { default: '', computer: 'high', code: '', agents: '', draw: '', web: '', backup1: 'high', backup2: '' },
-      voice: { on: true, keys: '⌃⌥', ready: true, mac: true, lang: 'auto', langOnline: null, studioSpeak: 'short', mute: true, autoListen: q.has('listen'), listenEvery: false, listenSecs: 8, listenChoices: [3, 5, 8, 10, 15], mics: [{ id: 'BuiltIn', name: 'MacBook Pro Microphone' }, { id: 'airpods', name: 'AirPods Pro' }], mic: '', micAuto: 'MacBook Pro Microphone', wake: !q.has('nowake'), wakeWord: false, wakeName: 'Jarvis', download: null }, askKeys: '⌥⌘', brief: { on: true, todoist: false, canTodoist: true }, focus: { until: null, task: '', list: ['YouTube', 'Reddit', 'X', 'Steam', 'Netflix'], custom: false }, sync: { dir: '', at: null, error: null, paused: false }, secondBrain: { saved: null, using: null, missing: false, found: [], home: '/Users/you' }, shortcuts: { talk: { value: 'control+option', pairs: [['control+option', 'Control+Option'], ['option+command', 'Option+Command'], ['control+command', 'Control+Command'], ['control+shift', 'Control+Shift'], ['option+shift', 'Option+Shift']] }, keys: [{ id: 'summon', words: 'Control+Option+S' }, { id: 'snap', words: 'Control+Option+A' }, { id: 'list', words: 'Control+Option+L' }] }, writeKeys: { value: 'option+command', pairs: [['option+command', 'Option+Command'], ['control+command', 'Control+Command'], ['control+shift', 'Control+Shift'], ['option+shift', 'Option+Shift']] },
+      voice: { on: true, keys: '⌃⌥', ready: true, mac: true, lang: 'auto', langOnline: null, studioSpeak: 'short', mute: true, autoListen: q.has('listen'), listenEvery: false, listenSecs: 8, listenChoices: [3, 5, 8, 10, 15], mics: [{ id: 'BuiltIn', name: 'MacBook Pro Microphone' }, { id: 'airpods', name: 'AirPods Pro' }], mic: '', micAuto: 'MacBook Pro Microphone', wake: !q.has('nowake'), wakeWord: false, wakeName: 'Jarvis', download: null }, askKeys: '⌥⌘', brief: { on: true, todoist: false, canTodoist: true }, duty: { on: false, mins: 15, choices: [5, 15, 30, 60], trusted: 0, blocked: 0 }, focus: { until: null, task: '', list: ['YouTube', 'Reddit', 'X', 'Steam', 'Netflix'], custom: false }, sync: { dir: '', at: null, error: null, paused: false }, secondBrain: { saved: null, using: null, missing: false, found: [], home: '/Users/you' }, shortcuts: { talk: { value: 'control+option', pairs: [['control+option', 'Control+Option'], ['option+command', 'Option+Command'], ['control+command', 'Control+Command'], ['control+shift', 'Control+Shift'], ['option+shift', 'Option+Shift']] }, keys: [{ id: 'summon', words: 'Control+Option+S' }, { id: 'snap', words: 'Control+Option+A' }, { id: 'list', words: 'Control+Option+L' }] }, writeKeys: { value: 'option+command', pairs: [['option+command', 'Option+Command'], ['control+command', 'Control+Command'], ['control+shift', 'Control+Shift'], ['option+shift', 'Option+Shift']] },
       sound: true, notch: q.has('notch') || q.has('capsule') ? 'drop' : null, notchReal: q.has('notch'), actions: false, skipAllow: false, login: { on: true },
       update: { available: new URLSearchParams(location.search).has('update') && new URLSearchParams(location.search).get('update') !== 'failed' ? '0.9.1' : null, installing: false, checking: false, result: null },
       intro: false,
@@ -1481,6 +1492,9 @@
       if (s.voice && ['autolisten', 'listenevery'].includes(id)) { const k = id === 'autolisten' ? 'autoListen' : 'listenEvery'; s.voice[k] = !s.voice[k]; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (s.voice && id.startsWith('speechlang:')) { s.voice.lang = id.slice(11); s.voice.langOnline = ['ar-SA', 'he-IL'].includes(s.voice.lang) ? true : null; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (s.voice && id.startsWith('listensecs:')) { s.voice.listenSecs = Number(id.slice(11)); setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
+      if (s.duty && id === 'duty') { s.duty.on = !s.duty.on; if (s.duty.on) s.skipAllow = false; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
+      if (s.duty && id.startsWith('dutymins:')) { s.duty.mins = Number(id.slice(9)); setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
+      if (s.duty && id === 'dutyclear') { s.duty.blocked = 0; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       // Removing a row (a skill, connection, job, fact or commitment) comes back as new state, as from the sidecar.
       const gone = [[/^skill:forget:(.+)$/, 'skills', (x, v) => x.slug === v], [/^mcp:remove:(.+)$/, 'connections', (x, v) => x.name === v], [/^job:remove:(.+)$/, 'jobs', (x, v) => x.id === v],
         [/^forget:(.+)$/, 'facts', (x, v) => x.id === v], [/^(?:done|drop):(.+)$/, 'commitments', (x, v) => x.id === v]].find(([re]) => re.test(id));

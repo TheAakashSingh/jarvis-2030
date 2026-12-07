@@ -264,10 +264,13 @@
     me.t = setInterval(() => {
       if (autoListen !== me) return;
       if (Date.now() - t0 > 90_000 || ask) return dropAutoListen();
-      const done = !getAgent()?.typing() && (Jarvis.voiceOut ? Jarvis.voiceOut.finished(l.speech) : true);
+      // Mic only after the bubble is done AND the voice has fully played out (not when TTS just finished sending).
+      const done = !getAgent()?.typing() && (Jarvis.voiceOut ? Jarvis.voiceOut.finished(l.speech) : true)
+        && !(Jarvis.voiceOut?.playing?.());
       if (!done) { me.quietAt = 0; return; }
       me.quietAt ||= Date.now();
-      if (Date.now() - me.quietAt < 400) return;
+      // Settle past the last syllable so auto-listen doesn't catch Jarvis's own voice.
+      if (Date.now() - me.quietAt < 750) return;
       dropAutoListen();
       send({ type: 'auto_listen', turn: l.turn });
     }, 100);
@@ -280,7 +283,8 @@
     clearInterval(saidWatch);
     const t0 = Date.now();
     saidWatch = setInterval(() => {
-      const done = !getAgent()?.typing() && (Jarvis.voiceOut ? Jarvis.voiceOut.finished(rid) : true);
+      const done = !getAgent()?.typing() && (Jarvis.voiceOut ? Jarvis.voiceOut.finished(rid) : true)
+        && !(Jarvis.voiceOut?.playing?.());
       if (!done && Date.now() - t0 < 90_000) return;
       clearInterval(saidWatch); saidWatch = null;
       send({ type: 'reply_said' });

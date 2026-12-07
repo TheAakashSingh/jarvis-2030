@@ -58,4 +58,36 @@ const bursty = (p, id, t0) => { for (let i = 0; i < 40; i++) p.at(t0 + i * 0.1 +
   }
   assert.equal(p.out.lead(), 0.12);
 }
+{ // finished() waits for scheduled audio to drain after end — not the moment TTS says it's done.
+  const clock = { t: 0 };
+  class AudioContext {
+    constructor() { this.state = 'running'; this.destination = {}; }
+    get currentTime() { return clock.t; }
+    resume() {}
+    createGain() { return { gain: { value: 1, cancelScheduledValues: noop, setValueAtTime: noop, linearRampToValueAtTime: noop }, connect: noop }; }
+    createAnalyser() { return { connect: noop, getFloatTimeDomainData: noop }; }
+    createBuffer(_c, n, rate) { return { duration: n / rate, getChannelData: () => new Float32Array(n) }; }
+    createBufferSource() { return { connect: noop, stop: noop, start() {} }; }
+  }
+  const window = { Jarvis: {} };
+  vm.runInNewContext(src, { window, AudioContext, Float32Array, Math, Set, atob: (s) => Buffer.from(s, 'base64').toString('latin1') });
+  const out = window.Jarvis.voiceOut;
+  clock.t = 0;
+  out.handle({ id: 'fin', rate: 44100, pcm: chunk }); // lead 0.12 + 0.1 s → endAt ≈ 0.22
+  assert.equal(out.finished('fin'), false, 'still streaming: not finished');
+  out.handle({ id: 'fin', end: true, chars: 40 });
+  assert.equal(out.finished('fin'), false, 'end in, audio still queued: not finished');
+  assert.equal(out.playing(), true, 'queued audio counts as playing');
+  clock.t = 0.25;
+  assert.equal(out.playing(), false, 'past endAt: not playing');
+  assert.equal(out.finished('fin'), true, 'past endAt with end: finished');
+}
+{ // A replaced reply: old id finishes when stop marks it over; new id is not finished yet.
+  const p = player(false);
+  p.at(0, 'old');
+  p.out.handle({ id: 'old', end: true });
+  p.at(1, 'new'); // stop() on id change marks old over and clears the timeline
+  assert.equal(p.out.finished('old'), true, 'replaced reply is finished');
+  assert.equal(p.out.finished('new'), false, 'new reply still open');
+}
 console.log('voiceout tests: passed');

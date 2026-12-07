@@ -47,6 +47,7 @@ assert.deepEqual(
   const s = agentSystem('operator', { dir: '/x/job', userName: 'Ken' });
   assert.ok(!/can't see the screen/.test(s), 'the operator can see the screen');
   assert.match(s, /watch_screen first/);
+  assert.match(s, /Build–test–fix/, 'operator loops Cursor→browser fixes');
   assert.match(s, /Ken wants an answer, not a file/, 'it reports back instead of making files');
 }
 assert.deepEqual(toolsFor('hacker', all), [], 'an unknown type gets nothing');
