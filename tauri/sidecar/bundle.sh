@@ -49,3 +49,7 @@ EOF
 # The recorded beats (beats/make.mjs): the audio and its index, not the script.
 mkdir -p dist/beats && cp beats/index.json beats/*.pcm dist/beats/
 echo '{"type":"module"}' > dist/package.json
+# A bundle that still imports one of our own files (./x.mjs) fails at start with ERR_MODULE_NOT_FOUND on users' machines.
+if grep -nE "(from|import\()\s*['\"]\./[a-z0-9_-]+\.mjs['\"]" dist/sidekick.mjs dist/agentrun.mjs | grep -v "agentrun.mjs['\"]" ; then
+  echo "bundle: dist still imports local source files (above); they would be missing in the app" >&2; exit 1
+fi

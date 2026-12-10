@@ -1003,6 +1003,7 @@ let session = null;
 // Requests (and reminders due at launch) wait for it, so they continue it instead of starting a new one.
 const resumed = loadLatestSession().then((s) => { if (s && !session) session = s; }).catch((e) => console.error('resume', e));
 const BUDGET_CAP = 120_000;
+const REPLY_MAX_TOKENS = 16_000;
 // Tokens per request: kept tight for a quick reply out loud. The ChatGPT plan has its own windows (accountId).
 let credsAccountId;
 const requestBudget = () => Math.min(config.lite ? LITE_BUDGET : BUDGET_CAP, getContextWindow(config.model, { provider: config.provider, ...(agentRoute === 'api' && credsAccountId ? { accountId: credsAccountId } : {}) }) * 0.5);
@@ -1080,6 +1081,9 @@ function makeAgent(cc) {
     priorMessages: prior,
     tools: config.lite ? tools.filter((t) => LITE_TOOLS.has(t.name)) : tools,
     maxTurns: config.lite ? LITE_TURNS : 24,
+    // Left unset, some providers reserve the model's whole output (131K on OpenRouter) and refuse a low balance with
+    // a 402. A reply that reaches this continues on its own (gg-agent's max_tokens continuation).
+    maxTokens: REPLY_MAX_TOKENS,
     transformContext: (msgs, o) => {
       const fitted = fitContext(msgs, { budgetTokens: requestBudget(), force: o?.force });
       // Fresh live block every call, on the newest user message; older copies are dropped.
