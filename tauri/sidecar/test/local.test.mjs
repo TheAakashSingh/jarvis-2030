@@ -15,12 +15,13 @@ const probe = { endpoint: OLLAMA, reachable: true, models: [
 ] };
 
 const found = localModels([probe, { endpoint: { ...OLLAMA, id: 'other' }, reachable: false, models: [model('x')] }]);
-assert.deepEqual(found.map((m) => m.id), ['local/ollama/qwen3.5:4b', 'local/ollama/gemma4:12b'], 'only models that see images and use tools, from servers that answered');
+assert.deepEqual(found.map((m) => m.id), ['local/ollama/qwen3.5:4b', 'local/ollama/llama3:8b', 'local/ollama/gemma4:12b'], 'tool-capable models are listed even without vision; no-tools models stay out');
 for (const m of found) {
   assert.equal(m.provider, 'local');
   assert.deepEqual(m.authStorageKeys, ['local:ollama']);
-  assert.equal(m.supportsImages, true);
 }
+assert.equal(found.find((m) => m.id.includes('llama3')).supportsImages, false, 'text-only tool models keep supportsImages false');
+assert.equal(found.find((m) => m.id.includes('qwen3.5')).supportsImages, true);
 assert.equal(OLLAMA_KEY, 'local:ollama');
 assert.equal(OLLAMA.baseUrl, 'http://127.0.0.1:11434/v1');
 
@@ -41,11 +42,11 @@ const up = await connectLocal(auth, OLLAMA, { save: true, windows: measured, pro
 assert.equal(up.ok, true);
 assert.equal(up.all, 4);
 assert.deepEqual(saved, [['ollama', 'http://127.0.0.1:11434/v1']]);
-assert.deepEqual(getModelsForProvider('local').map((m) => m.id), ['local/ollama/qwen3.5:4b', 'local/ollama/gemma4:12b']);
+assert.deepEqual(getModelsForProvider('local').map((m) => m.id), ['local/ollama/qwen3.5:4b', 'local/ollama/llama3:8b', 'local/ollama/gemma4:12b']);
 assert.equal(getModel('local/ollama/qwen3.5:4b').contextWindow, 32768);
 assert.deepEqual(getAuthStorageKeys('local', 'local/ollama/qwen3.5:4b'), ['local:ollama'], 'the model runs on the saved Ollama credential');
 await connectLocal(auth, OLLAMA, { probe: async () => ({ ...probe, models: probe.models.slice(1) }) });
-assert.deepEqual(getModelsForProvider('local').map((m) => m.id), ['local/ollama/gemma4:12b'], 'a removed model leaves the menu');
+assert.deepEqual(getModelsForProvider('local').map((m) => m.id), ['local/ollama/llama3:8b', 'local/ollama/gemma4:12b'], 'a removed model leaves the menu; no-tools stays out');
 assert.equal(saved.length, 1, 'a rescan saves nothing');
 
 // Too small a window gets a plain warning with the fix.
@@ -128,11 +129,11 @@ forgetLocal('ollama');
 assert.deepEqual(getModelsForProvider('local'), []);
 
 // What each server's row says.
-assert.match(noModelsNote(OLLAMA, 3), /ollama pull qwen3-vl:8b/);
-assert.match(noModelsNote(LMSTUDIO, 2), /None of the models in LM Studio can see images/);
+assert.match(noModelsNote(OLLAMA, 3), /tool use|qwen3:8b/);
+assert.match(noModelsNote(LMSTUDIO, 2), /tool use/);
 assert.match(noModelsNote(LMSTUDIO, 0), /no models yet/);
-assert.match(noModelsNote(gpu, 2), /GPU box.*Its models can see images/);
-for (const x of [OLLAMA, LMSTUDIO, gpu]) for (const n of [0, 2]) assert.ok(noModelsNote(x, n, true).length <= 50, "a row's note fits on one line");
+assert.match(noModelsNote(gpu, 2), /tool use/);
+for (const x of [OLLAMA, LMSTUDIO, gpu]) for (const n of [0, 2]) assert.ok(noModelsNote(x, n, true).length <= 60, "a row's note fits on one line");
 assert.match(downNote(gpu, 'Not running at http://10.0.0.5:8000/v1'), /GPU box isn't running at http:\/\/10\.0\.0\.5:8000\/v1/);
 assert.equal(downNote(LMSTUDIO, 'Not running'), "LM Studio isn't running.");
 assert.match(downNote(gpu, 'http://10.0.0.5:8000/v1 rejected the API key (HTTP 401)'), /rejected the key/);

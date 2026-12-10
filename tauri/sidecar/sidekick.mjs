@@ -525,7 +525,10 @@ async function removeServer(id) {
   panelNote(`${s.label} is ${s.custom ? 'removed' : 'disconnected'}.`);
 }
 // Some models run on only one kind of key (Kimi K2.8 Preview on a Kimi Code plan key, MiMo UltraSpeed on API Credits).
-const canRun = (p, id) => !!signedIn.get(p) && seesImages(p, id) && getAuthStorageKeys(p, id).some((k) => k === p || storedKeys.has(k));
+// Cloud models must see images (screenshots). Local Ollama/LM Studio models only need tools — many coder/chat
+// models have no vision; they still work for talk, files, commands and app control via read_window/click_text.
+const canRun = (p, id) => !!signedIn.get(p) && (p === 'local' ? !!getModel(id) : seesImages(p, id))
+  && getAuthStorageKeys(p, id).some((k) => k === p || storedKeys.has(k));
 const runnable = (p) => getModelsForProvider(p).filter((m) => canRun(p, m.id));
 function ensureModel() {
   if (config.provider && getModel(config.model) && canRun(config.provider, config.model)) return true;

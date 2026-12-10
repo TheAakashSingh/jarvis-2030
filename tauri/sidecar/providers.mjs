@@ -14,7 +14,8 @@ export function openAuth(file) {
   return auth;
 }
 
-/** Jarvis reads screenshots, so a model that can't see images is never offered, picked or kept. */
+/** Whether this model can take screenshots (vision). Cloud models without it are not offered; local tool-only
+ *  models are still offered (see canRun in sidekick.mjs) and screenshots are skipped in favour of read_window. */
 export const seesImages = (provider, id) => !!getModelsForProvider(provider).find((m) => m.id === id)?.supportsImages;
 
 /** The first of `prefer` that can run, else the first runnable model. prefer starts with the one last picked on the

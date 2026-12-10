@@ -21,7 +21,7 @@ assert.match(mac, /Speaking \(Replies:.*Listening \(Voice Control.*Shortcuts \(.
 assert.match(linux, /Shortcuts \(the commands to bind/, 'no global keys there: the commands to bind');
 for (const t of [mac, win, linux]) assert.ok(!/Behavior \(|, Voice \(/.test(t), 'no old page names');
 // The Model page's local servers (#63, #66): Ollama, LM Studio and any other server, as the panel names them.
-assert.match(win, /Model \(.*Ollama and LM Studio, each with Connect or Disconnect.*Another server with Add server.*Its models can see images/);
+assert.match(win, /Model \(.*Ollama and LM Studio, each with Connect or Disconnect.*Another server with Add server.*Its models can see images.*Only models that use tools are listed/);
 for (const t of [mac, win, linux]) {
   assert.match(t, /Save Diagnostics/);
   assert.match(t, /github\.com\/aakashsingh1-bit\/jarvis/);
