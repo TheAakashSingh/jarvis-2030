@@ -19,7 +19,13 @@ const state = {
   clock: new THREE.Clock(),
   canvas: null,
   root: null,
+  // The face: meshes with the mouthOpen / mouthSmile shapes, and where each shape is now and is heading.
+  morphs: [],
+  face: { open: 0, smile: 0, wantOpen: 0, wantSmile: 0.15, laughAt: 0 },
 };
+
+// How much each feeling (speech.mjs FEELS, or a bubble's mood) smiles. Laughing also pulses the mouth.
+const SMILE = { joy: 0.75, laugh: 1, warm: 0.45, smug: 0.5, curious: 0.2, surprised: 0.1, determined: 0.15, happy: 0.6, sad: 0, cry: 0, angry: 0, shout: 0, scared: 0, flat: 0.05, tired: 0.05, concerned: 0 };
 
 function makeRenderer() {
   const canvas = document.createElement('canvas');
@@ -97,6 +103,8 @@ async function boot(url = glbUrl()) {
   root.position.y += (box.max.y - box.min.y) * 0.5 * 0.15;
   scene.add(root);
 
+  root.traverse((o) => { if (o.isMesh && o.morphTargetDictionary && o.morphTargetInfluences) state.morphs.push(o); });
+  console.info('[aku] face shapes on', state.morphs.length, 'meshes');
   const mixer = new THREE.AnimationMixer(root);
   const actions = {};
   for (const [keyName, clipName] of Object.entries(CLIP)) {
@@ -108,9 +116,34 @@ async function boot(url = glbUrl()) {
   return state;
 }
 
+/** Lip sync and expression: level is the voice's loudness (0..1), feel the feeling of what's said (or the mood). */
+function setFace({ talking = false, level = 0, feel = null } = {}) {
+  const f = state.face;
+  f.wantSmile = SMILE[feel] ?? 0.15;
+  // Loud syllables open the mouth; a little floor while talking so quiet words still move it.
+  f.wantOpen = talking ? Math.min(1, 0.08 + level * 1.35) : 0;
+  if (feel === 'laugh') f.laughAt = performance.now();
+}
+
+/** Ease the face toward where it's heading, then write the shapes (after the clip, which doesn't animate them). */
+function applyFace(dt) {
+  const f = state.face;
+  const laughing = performance.now() - f.laughAt < 1200;
+  const open = laughing ? Math.max(f.wantOpen, 0.35 + 0.3 * Math.abs(Math.sin(performance.now() / 90))) : f.wantOpen;
+  // Mouths open fast and close a bit slower, like speech; a smile comes and goes slowly.
+  f.open += (open - f.open) * Math.min(1, dt * (open > f.open ? 28 : 16));
+  f.smile += (f.wantSmile - f.smile) * Math.min(1, dt * 4);
+  for (const m of state.morphs) {
+    const d = m.morphTargetDictionary;
+    if (d.mouthOpen != null) m.morphTargetInfluences[d.mouthOpen] = f.open;
+    if (d.mouthSmile != null) m.morphTargetInfluences[d.mouthSmile] = f.smile;
+  }
+}
+
 /** Pick a clip from agent status. */
 function syncFromAgent(k, flags = {}) {
   if (!state.ready) return;
+  setFace(flags);
   let want = 'idle';
   if (flags.dance) want = 'dance';
   else if (flags.talk) want = 'talk';
@@ -123,6 +156,7 @@ function tick() {
   if (!state.ready) return;
   const dt = Math.min(0.05, state.clock.getDelta());
   state.mixer?.update(dt);
+  applyFace(dt);
   state.renderer.render(state.scene, state.camera);
   state.needsPaint = true;
 }
@@ -167,6 +201,7 @@ window.Jarvis.akuAvatar = {
   boot,
   play,
   syncFromAgent,
+  setFace,
   blit,
   clearBodyLeds,
   CLIP,

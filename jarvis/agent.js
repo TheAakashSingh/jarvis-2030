@@ -1327,7 +1327,11 @@
           const waving = k.presence === 'in' || lastPose?.mode === 'listen' || (typeof actUntil === 'number' && now < actUntil && lastPose?.mouth == null && b?.mood === 'happy');
           const walking = !!(m.drive || station.moving || m.flung);
           const dancing = b?.mood === 'happy' && !talking;
-          R.akuAvatar.syncFromAgent(k, { talk: talking, wave: waving && !talking, walk: walking && !talking, dance: dancing });
+          // The face: the mouth follows the voice's loudness, the smile its feeling (or the bubble's mood when quiet).
+          const voiceOn = !!R.voiceOut?.playing?.();
+          R.akuAvatar.syncFromAgent(k, { talk: talking, wave: waving && !talking, walk: walking && !talking, dance: dancing,
+            talking, level: voiceOn ? R.voiceOut.level?.() ?? 0 : (talking ? 0.25 + 0.25 * Math.sin(now / 70) : 0),
+            feel: (voiceOn ? R.voiceOut.feel?.() : null) ?? b?.mood ?? null });
           R.akuAvatar.blit(ctx, k, lastPose?.ox ?? 0, lastPose?.oy ?? 0);
         }
         // The tag goes under every bubble, so it can never cover the words or the Allow and Don't allow buttons of the

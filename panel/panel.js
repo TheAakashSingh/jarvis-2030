@@ -1199,7 +1199,19 @@
   }
 
   // ---------------------------------------------------------------- render
-  const PANES = { home, memory, abilities: abilitiesPage, model: modelPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, secondbrain: secondBrainPage, whatsnew: whatsNewPage };
+  // Status: every part of me at a glance, with a light each (health from the sidecar: ok, warn, bad).
+  function statusPage() {
+    const rows = state.health ?? [];
+    const bad = rows.filter((r) => r.level === 'bad').length, warn = rows.filter((r) => r.level === 'warn').length;
+    return [
+      group('Status', bad ? `${bad} part${bad === 1 ? '' : 's'} not working.` : warn ? `Working; ${warn} thing${warn === 1 ? '' : 's'} could be better.` : 'All systems go.', null,
+        el('ul', { className: 'list health' }, rows.map((r) => el('li', { className: `item hrow ${r.level}` },
+          el('span', { className: `hlight ${r.level}`, 'aria-hidden': 'true' }),
+          el('span', { className: 'hname', textContent: r.label }),
+          el('small', { className: 'wrap', textContent: r.text, title: r.text }))))),
+    ];
+  }
+  const PANES = { home, status: statusPage, memory, abilities: abilitiesPage, model: modelPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, secondbrain: secondBrainPage, whatsnew: whatsNewPage };
   // focusKey: what to focus after (a data-k, or an element id); otherwise whatever had focus keeps it.
   function render(focusKey, animate = false) {
     if (!state) return;

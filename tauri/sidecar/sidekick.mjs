@@ -1431,7 +1431,10 @@ process.on('uncaughtException', (e, origin) => {
 // One line per request in ~/Jarvis/Data/usage.jsonl: token counts and timings only, never what was said.
 const USAGE_FILE = path.join(DATA_DIR, 'usage.jsonl');
 const usageToday = { day: '', requests: 0, tokens: 0 };
+// The last replies' speed, for the Status page: time to the first word and to the end.
+const speedLog = [];
 function logUsage(rec) {
+  if (rec.firstTokenAt && rec.t) { speedLog.push({ first: rec.firstTokenAt - rec.t, total: rec.ms }); if (speedLog.length > 20) speedLog.shift(); }
   const day = new Date().toDateString();
   if (usageToday.day !== day) Object.assign(usageToday, { day, requests: 0, tokens: 0 });
   usageToday.requests++; usageToday.tokens += rec.in + rec.cacheWrite + rec.out;
@@ -2429,10 +2432,36 @@ function onSecondBrain(m) {
     return panelNote(`Made ${path.basename(r.locations.root)}: ${r.made.length} new${r.kept.length ? `, ${r.kept.length} kept as they were` : ''}. I work from it from now on.`);
   }
 }
+// The Status page: each part of Jarvis, green (ok), amber (warn) or red (bad), with a few words why.
+function healthState() {
+  const median = (xs) => { if (!xs.length) return null; const a = [...xs].sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; };
+  const first = median(speedLog.map((x) => x.first)), total = median(speedLog.map((x) => x.total));
+  const lim = limits.list();
+  const k = kokoroEngine(), facts = listFacts();
+  const lessons = facts.filter((f) => f.text.startsWith(LESSON_PREFIX)).length;
+  const backups = (config.fallbacks ?? []).filter(Boolean);
+  return [
+    { id: 'brain', label: 'Brain', level: !config.model ? 'bad' : lim.some((l) => l.key === config.provider) ? 'warn' : 'ok',
+      text: `${config.provider ?? 'none'} · ${config.model ?? 'no model'}${lim.length ? ` · paused: ${lim.map((l) => `${l.key} (${becauseOf(l.kind)}, until ${untilWords(l.until)})`).join(', ')}` : ''}` },
+    { id: 'backups', label: 'Backups', level: config.backups && backups.length ? 'ok' : 'warn',
+      text: config.backups && backups.length ? backups.join(' → ') : 'Off: if the brain fails, I go quiet. Turn on Backups on the Model page.' },
+    { id: 'speed', label: 'Speed', level: first == null ? 'ok' : first < 2500 ? 'ok' : first < 6000 ? 'warn' : 'bad',
+      text: first == null ? 'No replies yet' : `First word in ${(first / 1000).toFixed(1)} s, done in ${(total / 1000).toFixed(1)} s (median of the last ${speedLog.length})` },
+    { id: 'voice', label: 'Voice', level: !VOICE_ON() ? 'warn' : tts().id === 'kokoro' ? (k.state === 'failed' ? 'bad' : 'ok') : speech.on ? 'ok' : 'bad',
+      text: !VOICE_ON() ? 'Text only' : tts().id === 'kokoro' ? `Kokoro, ${({ off: 'starts on first use', loading: 'loading', ready: 'ready', failed: `stopped${k.lastError ? `: ${k.lastError}` : ''}` })[k.state] ?? k.state}` : `${tts().name}${speech.on ? '' : ': no key'}` },
+    { id: 'ears', label: 'Hearing', level: !VOICE_OK ? 'warn' : voiceReady() ? 'ok' : voiceModel.status === 'error' ? 'bad' : 'warn',
+      text: !VOICE_OK ? 'No microphone helper on this computer' : voiceReady() ? `Ready${config.wakeWord ? `, wake word "Hey ${wakeName(config)}"` : ''}` : `Speech model ${voiceModel.status}` },
+    { id: 'hands', label: 'Hands', level: !HANDS_OK ? 'warn' : LINUX && SESSION === 'wayland' ? 'warn' : 'ok',
+      text: !HANDS_OK ? 'Can\'t click or type in apps here' : LINUX && SESSION === 'wayland' ? 'Wayland: I see the screen but can only click some apps. Log in to Plasma (X11) for full control.' : `Ready${LINUX ? ` (${SESSION || 'x11'})` : ''}` },
+    { id: 'actions', label: 'Actions', level: config.allowActions ? 'ok' : 'warn', text: config.allowActions ? `Allowed${config.skipAllow ? ', without asking (risky steps still ask)' : ', asking first'}` : 'Off: I can only look and talk' },
+    { id: 'memory', label: 'Memory', level: 'ok', text: `${facts.length} facts, ${lessons} lesson${lessons === 1 ? '' : 's'} learned, ${listSkills().length} skills` },
+  ];
+}
 function panelState() {
   const current = getModel(config.model);
   const doing = activity.doing();
   return {
+    health: healthState(),
     version: VERSION, whatsNewFrom: config.whatsNewFrom ?? null, os: MAC ? 'mac' : process.platform === 'win32' ? 'win' : LINUX ? 'linux' : 'other', snap: SNAP_OK,
     // Wayland: shortcuts are commands bound in the desktop's settings (bind), and there's no Cursor size.
     wayland: WAYLAND, bind: HOTKEYS_OK ? null : BIND,

@@ -376,3 +376,11 @@ html, body { height: 100%; background: transparent; }
 
 /* Arabic and Hebrew in a list (dir=auto on the text): the Arabic font first, for its own word spacing. */
 .item .text:dir(rtl) { font-family: "Jarvis Arabic RTL", var(--mono); }
+
+/* Status: one row per part of Jarvis, with a light. Green glows like the LEDs; amber and red blink slowly. */
+.health .hrow { display: grid; grid-template-columns: 12px 80px 1fr; align-items: center; gap: var(--step); }
+.health .hname { font-size: var(--t-body); color: var(--ink); }
+.hlight { width: 8px; height: 8px; display: inline-block; }
+.hlight.ok { background: var(--accent); box-shadow: 0 0 6px rgba(120, 255, 226, 0.9), 0 0 14px rgba(120, 255, 226, 0.35); }
+.hlight.warn { background: #ffc857; box-shadow: 0 0 6px rgba(255, 200, 87, 0.8); animation: led-blink 1.6s steps(2) infinite; }
+.hlight.bad { background: #ff5d6c; box-shadow: 0 0 8px rgba(255, 93, 108, 0.9); animation: led-blink 0.9s steps(2) infinite; }
