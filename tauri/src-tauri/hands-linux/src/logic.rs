@@ -52,6 +52,63 @@ pub fn hands_off(name: &str) -> Option<&'static str> {
     })
 }
 
+/// An xdotool command line as Wayland portal steps (wl_hands.py): mousemove, click (1-3 buttons, 4-7 scroll), key, type.
+pub fn xdotool_ops(args: &[&str]) -> Result<Vec<serde_json::Value>, String> {
+    use serde_json::json;
+    let mut ops = Vec::new();
+    let mut i = 0;
+    let skip_flags = |i: &mut usize| {
+        while *i < args.len() && args[*i].starts_with("--") {
+            let done = args[*i] == "--";
+            *i += 1;
+            if done {
+                break;
+            }
+        }
+    };
+    while i < args.len() {
+        match args[i] {
+            "mousemove" => {
+                i += 1;
+                skip_flags(&mut i);
+                let x: f64 = args.get(i).and_then(|v| v.parse().ok()).ok_or("mousemove needs x")?;
+                let y: f64 = args.get(i + 1).and_then(|v| v.parse().ok()).ok_or("mousemove needs y")?;
+                ops.push(json!({ "op": "move", "x": x, "y": y }));
+                i += 2;
+            }
+            "click" => {
+                i += 1;
+                skip_flags(&mut i);
+                let b: i64 = args.get(i).and_then(|v| v.parse().ok()).ok_or("click needs a button")?;
+                ops.push(match b {
+                    4 => json!({ "op": "scroll", "axis": 0, "steps": -1 }),
+                    5 => json!({ "op": "scroll", "axis": 0, "steps": 1 }),
+                    6 => json!({ "op": "scroll", "axis": 1, "steps": -1 }),
+                    7 => json!({ "op": "scroll", "axis": 1, "steps": 1 }),
+                    b => json!({ "op": "click", "button": b }),
+                });
+                i += 1;
+            }
+            "key" => {
+                i += 1;
+                skip_flags(&mut i);
+                let combo = args.get(i).ok_or("key needs a key")?;
+                ops.push(json!({ "op": "key", "combo": combo }));
+                i += 1;
+            }
+            "type" => {
+                i += 1;
+                skip_flags(&mut i);
+                let text = args.get(i).ok_or("type needs text")?;
+                ops.push(json!({ "op": "type", "text": text }));
+                i += 1;
+            }
+            other => return Err(format!("no Wayland way to do xdotool {other}")),
+        }
+    }
+    Ok(ops)
+}
+
 pub fn self_test() -> Vec<(&'static str, bool)> {
     vec![
         ("browser match finds firefox", app_matches("Firefox", "Navigator", "browser")),
@@ -60,6 +117,11 @@ pub fn self_test() -> Vec<(&'static str, bool)> {
         ("terminals are hands-off", hands_off("gnome-terminal").is_some() && hands_off("kitty").is_some()),
         ("password apps are hands-off", hands_off("keepassxc").is_some() && hands_off("1password").is_some()),
         ("normal apps are not hands-off", hands_off("gedit").is_none() && hands_off("firefox").is_none()),
+        ("wayland: move and click", xdotool_ops(&["mousemove", "--", "10", "20", "click", "1"]).map(|o| o.len() == 2 && o[0]["op"] == "move" && o[1]["button"] == 1).unwrap_or(false)),
+        ("wayland: scroll down", xdotool_ops(&["click", "5"]).map(|o| o[0]["op"] == "scroll" && o[0]["steps"] == 1).unwrap_or(false)),
+        ("wayland: key combo", xdotool_ops(&["key", "--clearmodifiers", "ctrl+a"]).map(|o| o[0]["combo"] == "ctrl+a").unwrap_or(false)),
+        ("wayland: type keeps dashes", xdotool_ops(&["type", "--clearmodifiers", "--", "--help me"]).map(|o| o[0]["text"] == "--help me").unwrap_or(false)),
+        ("wayland: unknown is an error", xdotool_ops(&["windowactivate", "1"]).is_err()),
     ]
 }
 

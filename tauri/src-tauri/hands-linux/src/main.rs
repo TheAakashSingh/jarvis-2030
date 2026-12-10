@@ -1,7 +1,7 @@
 // Hands helper for Jarvis on Linux (X11 / XWayland): twin of hands-win and hands/main.swift.
 // Same commands, same JSON: one command per run, one JSON object on stdout, live progress as "@"-prefixed
-// JSON lines on stderr. Relies on wmctrl + xdotool (and python3 + AT-SPI for ui). Wayland without XWayland
-// cannot move the pointer into other apps; document that to the user.
+// JSON lines on stderr. Relies on wmctrl + xdotool (and python3 + AT-SPI for ui). On a Wayland session the pointer
+// and keyboard go through the desktop's RemoteDesktop portal instead (wl.rs), which asks the user once.
 //
 //   jarvis-hands windows | front | locate <target> | capture <out.jpg> <target>
 //   jarvis-hands ui <target> [controls] | act <json> | select <out.png>
@@ -12,6 +12,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 mod logic;
+mod wl;
 
 fn out(v: Value) -> ! {
     let mut o = std::io::stdout().lock();
@@ -114,6 +115,9 @@ fn activate(w: &Win) -> Result<(), String> {
 }
 
 fn xdotool(args: &[&str]) -> Result<String, String> {
+    if wl::native() {
+        return wl::xdotool(args);
+    }
     run("xdotool", args)
 }
 
@@ -187,13 +191,29 @@ print(json.dumps(out[:60]))
 }
 
 fn do_act(plan: &Value) -> Result<Value, String> {
-    let wins = parse_wmctrl_list()?;
+    let wayland = wl::native();
+    let wins = match parse_wmctrl_list() {
+        Ok(w) => w,
+        Err(_) if wayland => Vec::new(),
+        Err(e) => return Err(e),
+    };
     let target = plan.get("window").and_then(|v| v.as_str()).map(|id| format!("window:{id}"))
         .or_else(|| plan.get("app").and_then(|v| v.as_str()).map(|a| format!("app:{a}")))
         .unwrap_or_else(|| "front".into());
-    let w = resolve(&target, &wins)?;
+    // Wayland: native windows are invisible to wmctrl, so a target it can't find is the window that has focus now
+    // (the one the user is looking at, or the one just opened); clicks are then screen coordinates.
+    let (w, focused) = match resolve(&target, &wins) {
+        Ok(w) => (w, false),
+        Err(_) if wayland => {
+            let name = target.split_once(':').map(|(_, n)| n).unwrap_or(&target).to_string();
+            (Win { id: "wayland".into(), title: String::new(), app: name.clone(), class: name, bounds: [0.0, 0.0, 0.0, 0.0] }, true)
+        }
+        Err(e) => return Err(e),
+    };
     refuse_hands_off(&w)?;
-    activate(&w)?;
+    if !focused {
+        activate(&w)?;
+    }
     let steps = plan.get("steps").and_then(|s| s.as_array()).ok_or("act needs steps")?;
     let mut done = Vec::new();
     for (i, step) in steps.iter().enumerate() {
