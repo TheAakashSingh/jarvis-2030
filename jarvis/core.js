@@ -11,7 +11,8 @@
   };
   const reducedMQ = matchMedia('(prefers-reduced-motion: reduce)');
 
-  const R = (window.Jarvis = { types: [], TAU, clamp, lerp, damp, rand, angDamp });
+  // Keep what loaded before us (aku-avatar.bundle.js registers Jarvis.akuAvatar first).
+  const R = (window.Jarvis = Object.assign(window.Jarvis || {}, { types: [], TAU, clamp, lerp, damp, rand, angDamp }));
   R.register = (def) => R.types.push(def);
   R.unit = (env) => env.unit ?? Math.min(env.w, env.h);
   // Screen edges covered by the menu bar / Dock / taskbar, in CSS px. The desktop host keeps it current.

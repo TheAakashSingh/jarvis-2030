@@ -7,7 +7,7 @@ import { DEFAULT_VOICE } from '../fish.mjs';
 const src = (p) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf8');
 const side = src('../sidekick.mjs'), guide = src('../../../onboarding/onboarding.js');
 const looks = [...side.slice(side.indexOf('const LOOKS = ['), side.indexOf('];', side.indexOf('const LOOKS = ['))).matchAll(/\['(\w+)', '([^']+)', (DEFAULT_VOICE|'(\w+)')\]/g)];
-assert.deepEqual(looks.map((m) => m[1]), ['jarvis', 'glayos', 'ultren', 'sarah', 'adrian', 'rita'], 'JARVIS first (the default); the old blob and Anime Girl are gone');
+assert.deepEqual(looks.map((m) => m[1]), ['aku', 'jarvis', 'glayos', 'ultren', 'sarah', 'adrian', 'rita'], 'Aku first (the default, the 3D character), then JARVIS; the old blob and Anime Girl are gone');
 const voices = Object.fromEntries(looks.map((m) => [m[1], m[4] ?? null]));
 assert.equal(DEFAULT_VOICE, '2680da81de8348a68e1f4dbaa79272f1');
 assert.equal(voices.jarvis, 'e13fa398a7f445a685316a3de6089ce7');
@@ -96,8 +96,8 @@ for (const who of ['sarah', 'adrian', 'rita', 'ultren', 'glayos']) {
 }
 
 // JARVIS is the default look, and a saved look that's gone (the old blob, 'classic', or 'anime') becomes JARVIS.
-assert.match(side, /const DEFAULT_LOOK = 'jarvis';/);
-assert.match(side, /look: DEFAULT_LOOK, introDone/, 'a fresh install starts as JARVIS');
-assert.match(side, /if \(!LOOKS\.some\(\(\[id\]\) => id === config\.look\)\) config\.look = DEFAULT_LOOK;/, 'a gone look falls back to JARVIS');
+assert.match(side, /const DEFAULT_LOOK = 'aku';/);
+assert.match(side, /look: DEFAULT_LOOK, introDone/, 'a fresh install starts as Aku');
+assert.match(side, /if \(!LOOKS\.some\(\(\[id\]\) => id === config\.look\)\) config\.look = DEFAULT_LOOK;/, 'a gone look falls back to Aku');
 assert.ok(!/'anime'|Anime Girl/.test(side + guide + src('../../../panel/panel.js') + src('../../../jarvis/host.js') + src('../../../jarvis/people.js')), 'Anime Girl is gone');
 assert.equal(window.Jarvis.people.anime, undefined);

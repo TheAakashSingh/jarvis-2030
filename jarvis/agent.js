@@ -154,6 +154,8 @@
     const tctx = tcan.getContext('2d');
     let b = null, dying = [], now = 0, W = 800, H = 600, mouthT = 0, mouthMode = null, gestT = 0;
     let tool = null, lastPose = null, lookAt = null, actUntil = 0, typedAt = -9;
+    // Aku (the 3D character) is drawn only while it's the chosen look, once its model has loaded.
+    const akuOn = () => !!R.akuAvatar?.ready && k.look === 'aku';
     // Context handed to tool performances (agent-tools.js): timing, sounds and the face; the task tag shows the rest.
     const C = {
       k, sq: k.sq, face, S: k.S,
@@ -1293,13 +1295,13 @@
           if (dying[i].closing > 0.35) { dying[i].closed.resolve(); dying.splice(i, 1); }
         }
       },
-      gridOver: () => { R.akuAvatar?.clearBodyLeds?.(k); },
+      gridOver: () => { if (akuOn()) R.akuAvatar.clearBodyLeds?.(k); },
       // The area drawn off the grid (bubbles, their tails, the task tag), so the patch on screen covers it.
       extent: () => {
         if (!stage()) return null;
         let e = null;
         const add = (x0, y0, x1, y1) => { e = e ? [Math.min(e[0], x0), Math.min(e[1], y0), Math.max(e[2], x1), Math.max(e[3], y1)] : [x0, y0, x1, y1]; };
-        if (R.akuAvatar?.ready) {
+        if (akuOn()) {
           const rad = k.R * 1.9, ox = lastPose?.ox ?? 0, oy = lastPose?.oy ?? 0;
           add(m.x + ox - rad, m.y + oy - rad * 1.3, m.x + ox + rad, m.y + oy + rad * 0.9);
         }
@@ -1318,11 +1320,11 @@
       },
       // Nothing drawn outside the LED grid this frame, so the grid alone decides whether the picture changed.
       // Keep painting while the 3D face is animating (idle loop included).
-      quiet: () => !b && !dying.length && !tool && !R.akuAvatar?.needsPaint,
+      quiet: () => !b && !dying.length && !tool && !akuOn(),
       over: (ctx, env) => {
         if (!stage()) return;
         // 3D Aku face under bubbles: talk / wave / walk / dance / idle from the GLB.
-        if (R.akuAvatar?.ready) {
+        if (akuOn()) {
           const talking = !!(b && (b.shown < b.text.length || R.voiceOut?.playing?.())) || !!R.voiceOut?.playing?.();
           const waving = k.presence === 'in' || lastPose?.mode === 'listen' || (typeof actUntil === 'number' && now < actUntil && lastPose?.mouth == null && b?.mood === 'happy');
           const walking = !!(m.drive || station.moving || m.flung);
