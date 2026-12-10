@@ -55,6 +55,7 @@ import { SLOTS, isSetting, resolveEffort } from './effort.mjs';
 import { pickNotch } from './notch.mjs';
 import { DEFAULT_VOICE, FISH_CHOICES } from './fish.mjs';
 import { ELEVEN_DEFAULT_VOICE, isElevenVoiceId } from './elevenlabs.mjs';
+import { KOKORO_DEFAULT_VOICE, KOKORO_VOICES, isKokoroVoice, kokoroEngine } from './kokoro.mjs';
 import { authUrl, emailFromIdToken, exchangeCode, isGoogleClientId, isGoogleClientSecret, listEvents, listenForCode, pkce, refreshAccess } from './googleauth.mjs';
 import { ALERT_KINDS, DEFAULT_ALERTS, createAlerts } from './alerts.mjs';
 import { DUTY_MINS, DEFAULT_DUTY_MINS, canDutyTick, dutyCooldown, dutyKindPattern, dutyQuiet, dutyRunText, listenDutyMins, pickDutyCandidate } from './duty.mjs';
@@ -159,7 +160,7 @@ const DEFAULTS = {
   onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, wakeWord: false, setupVersion: 0, size: 'default', look: DEFAULT_LOOK, introDone: false,
   replies: 'text', // 'voice': spoken (with Fish Audio or VoiceStudio) as well as shown
   speechLang: 'auto', // the language talking is recognised in (macOS): 'auto' follows the Mac's language list, or a locale like 'ar-SA'
-  tts: 'fish', // which one speaks: 'fish' (Fish Audio) or 'voicestudio' (the VoiceStudio app on this computer)
+  tts: 'kokoro', // which one speaks: 'kokoro' (free, on this computer), 'fish' (Fish Audio), 'elevenlabs', or 'voicestudio' (the VoiceStudio app)
   studioSpeak: 'short', // how much VoiceStudio says out loud: 'short', 'medium' or 'full' (it renders slower than real time)
   studioVoices: {}, // look → its VoiceStudio voice (a saved profile id; none: the selected engine's default voice)
   fishModel: FISH_CHOICES[0].id, // Drama 3 (most expressive) or S2.1 Pro (natural pace, cheaper)
@@ -256,14 +257,20 @@ const TTS = {
   elevenlabs: { id: 'elevenlabs', name: 'ElevenLabs', secret: 'elevenlabs', site: 'elevenlabs.io' },
   // On this computer: no key, never falls back to a paid service when it isn't running.
   voicestudio: { id: 'voicestudio', name: 'VoiceStudio', local: true },
+  // Free and built in (kokoro.mjs): spoken like a keyed service, with a marker for a key.
+  kokoro: { id: 'kokoro', name: 'Kokoro (free, on this computer)', free: true },
 };
+const FREE_KEY = 'local';
+const kokoroState = () => { const e = kokoroEngine(); return { state: e.state, loadedIn: e.loadedIn, error: e.lastError, voice: isKokoroVoice(config.kokoroVoice) ? config.kokoroVoice : KOKORO_DEFAULT_VOICE, voices: KOKORO_VOICES }; };
+kokoroEngine({ log: (kind, data) => { logLine(kind, data); if (/^kokoro_(ready|exit|failed)$/.test(kind) && panelOpen) panel(); } }); // created first with the log; the model loads on first use
 const tts = () => TTS[config.tts] ?? TTS.fish;
 // Which have a key to speak with: 'own' (saved for the voice) or false.
 // Model page, when no key was saved just for the voice) or false. For the one in use, speech.on says.
-const ttsKeys = { fish: false, elevenlabs: false };
+const ttsKeys = { fish: false, elevenlabs: false, kokoro: 'own' };
 const hasVoiceKey = (id) => (id === tts().id ? speech.on : !!ttsKeys[id]);
 // A service's key and which kind it is. Throws while the secret store can't be read.
 async function voiceKey(id) {
+  if (TTS[id]?.free) return [FREE_KEY, 'own'];
   // Linux: reading the keyring can pop up an "unlock your keyring" dialog (an auto-login desktop leaves it locked),
   // so it's only read once a key has been saved there (fishKeySaved).
   const own = LINUX && !config[`${id}KeySaved`] ? null : await secrets.get(TTS[id].secret);
@@ -301,6 +308,7 @@ function aimSpeaker(id) {
   if (TTS[id]?.local) speech.setLocalVoice(studioVoice());
   else if (id === 'fish') { speech.setVoice(lookVoice()); speech.setModel(config.fishModel); }
   else if (id === 'elevenlabs') speech.setVoice(config.elevenVoice || undefined); // the user's voice ID, else the default
+  else if (id === 'kokoro') { speech.setVoice(isKokoroVoice(config.kokoroVoice) ? config.kokoroVoice : undefined); if (config.voice !== false) setImmediate(() => kokoroEngine().warm()); }
 }
 // The same, with its key: the one given, else the saved one.
 async function useTts(id, key) {
@@ -314,6 +322,7 @@ aimSpeaker(tts().id);
 // one failed read left spoken replies off until the app restarted.
 const voiceKeysLoaded = retryLoad(async () => {
   for (const t of Object.values(TTS)) {
+    if (t.free) { if (t === tts() && !speech.on) speech.setKey(FREE_KEY); continue; }
     if (t.local) continue;
     const [k, kind] = await voiceKey(t.id); // throws while the keychain can't be read, and is tried again later
     ttsKeys[t.id] = kind;
@@ -2471,7 +2480,7 @@ function panelState() {
     commitments: openCommitments().map((c) => ({ id: c.id, text: c.text, due: c.due ?? null, when: c.due ? `${fmtWhen(c.due)}${c.repeat ? ` · repeats ${repeatLabel(c.repeat)}` : ''}` : '', overdue: !!(c.due && c.due < Date.now()), repeat: c.repeat ?? null })),
     look: config.look ?? DEFAULT_LOOK, looks: LOOKS.map(([id, label]) => [id, label]), name: lookName(),
     size: sizeNow(), sizes: SIZES,
-    replies: VOICE_ON() ? 'voice' : 'text', tts: tts().id, fishKey: hasVoiceKey('fish'), elevenlabsKey: hasVoiceKey('elevenlabs'), elevenVoice: config.elevenVoice || ELEVEN_DEFAULT_VOICE, googleClientId: config.googleClientId || '', googleEmail: config.googleEmail || null,
+    replies: VOICE_ON() ? 'voice' : 'text', tts: tts().id, fishKey: hasVoiceKey('fish'), elevenlabsKey: hasVoiceKey('elevenlabs'), elevenVoice: config.elevenVoice || ELEVEN_DEFAULT_VOICE, kokoro: kokoroState(), googleClientId: config.googleClientId || '', googleEmail: config.googleEmail || null,
     fishModel: config.fishModel, fishModels: FISH_CHOICES, fishFree: tts().id === 'fish' && speech.on && speech.model.endsWith('-free'),
     studio: tts().local ? studioState() : null,
     voice: VOICE_OK ? {
@@ -2728,6 +2737,11 @@ async function onMenu(id, via) {
   else if (id === 'fishkey') voiceKeyLogin({ provider: 'fish' });
   else if (id === 'fishkey_remove') removeVoiceKey('fish');
   else if (id.startsWith('tts:')) setTts(id.slice(4));
+  else if (id.startsWith('kokorovoice:') && isKokoroVoice(id.slice(12))) {
+    config.kokoroVoice = id.slice(12); saveConfig();
+    if (tts().id === 'kokoro') { speech.setVoice(config.kokoroVoice); if (VOICE_ON()) speakLine('This is how I sound.'); }
+    panel();
+  }
   else if (id.startsWith('studiovoice:')) setStudioVoice(id.slice(12));
   else if (id === 'voicestudio_check') { await speech.checkLocal(); menu(); if (onboarding) obState(); }
   // Scheduled jobs, from the Abilities page's Routines tab. Remove is asked first in the panel's own words.
@@ -3016,7 +3030,7 @@ function obState() {
     look: config.look ?? DEFAULT_LOOK,
     size: sizeNow(),
     replies: VOICE_ON() ? 'voice' : 'text', // voice only when it can really speak: a service picked without its key yet shows as text
-    tts: tts().id, fishKey: hasVoiceKey('fish'), elevenlabsKey: hasVoiceKey('elevenlabs'), elevenVoice: config.elevenVoice || ELEVEN_DEFAULT_VOICE, googleClientId: config.googleClientId || '', googleEmail: config.googleEmail || null,
+    tts: tts().id, fishKey: hasVoiceKey('fish'), elevenlabsKey: hasVoiceKey('elevenlabs'), elevenVoice: config.elevenVoice || ELEVEN_DEFAULT_VOICE, kokoro: kokoroState(), googleClientId: config.googleClientId || '', googleEmail: config.googleEmail || null,
     studio: tts().local ? studioState() : null,
     // The "Your second brain" step: the one saved (its root, or null) and where the default one goes.
     brain: { root: migrateBrain(config.secondBrain)?.root || null, desktop: desktopBrainDir(HOME, BRAIN_NAME) },
@@ -3196,6 +3210,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   if (busy) syncSession();
   agents.stopAll();
   mcp.dispose();
+  kokoroEngine().shutdown();
   closeSpare();
   Promise.race([flushWrites(), new Promise((r) => setTimeout(r, 3000))]).finally(() => process.exit(0));
 });

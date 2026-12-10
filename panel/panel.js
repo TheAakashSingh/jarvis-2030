@@ -778,11 +778,22 @@
       el('span', {}, 'ElevenLabs voice', el('small', { textContent: 'Paste the voice ID from your ElevenLabs voice library' })),
       el('div', { className: 'keyform' }, el('span', { className: 'px field' }, input), btn('Save', save, { k: 'save:elevenvoice', aria: 'Save the ElevenLabs voice ID' })));
   }
-  const TTS_NAMES = { fish: 'Fish Audio', elevenlabs: 'ElevenLabs', voicestudio: 'VoiceStudio' };
+  const TTS_NAMES = { kokoro: 'Kokoro (free)', fish: 'Fish Audio', elevenlabs: 'ElevenLabs', voicestudio: 'VoiceStudio' };
+  // Kokoro runs inside Jarvis on this computer: no key; the first use downloads its model once.
+  function kokoroRows() {
+    const k = state.kokoro ?? {}, voices = Object.entries(k.voices ?? {});
+    const status = { loading: 'Loading the voice (about 10 seconds; the first time it also downloads ~330 MB)', ready: `Ready${k.loadedIn ? `, loaded in ${Math.round(k.loadedIn / 1000)} s` : ''}`, failed: `Stopped after crashing${k.error ? `: ${k.error}` : ''}. Restart Jarvis to try again.`, off: 'Starts when it first speaks' }[k.state] ?? '';
+    return el('div', { className: 'reveal', 'data-anim': 'kokoro' },
+      el('p', { className: 'sub', textContent: 'Voice' }),
+      voices.length ? el('span', { className: 'px field select' },
+        el('select', { 'aria-label': 'Kokoro voice', 'data-k': 'kokorovoice', on: { change: (e) => act(`kokorovoice:${e.target.value}`) } },
+          voices.map(([id, name]) => el('option', { value: id, textContent: name, selected: id === k.voice })))) : null,
+      status ? el('p', { className: `why wrap${k.state === 'failed' ? ' late' : ''}`, textContent: status }) : null);
+  }
   function speakingPage() {
     // The service that speaks, each with its own key: Fish Audio's voice is the look's and it has models to pick
     // from; VoiceStudio runs on this computer and needs no key.
-    const tts = TTS_NAMES[state.tts] ? state.tts : 'fish', T = TTS_NAMES[tts], local = tts === 'voicestudio', hasKey = local || !!state[`${tts}Key`];
+    const tts = TTS_NAMES[state.tts] ? state.tts : 'kokoro', T = TTS_NAMES[tts], local = tts === 'voicestudio', free = tts === 'kokoro', hasKey = local || free || !!state[`${tts}Key`];
     return [
       group('Spoken replies', 'Hear me as well as read me.', null,
         picks('Replies', [['text', 'Text only'], ['voice', 'Voice and text']], state.replies, (x) => {
@@ -791,9 +802,10 @@
         }, 'replies', { text: 'I answer in writing only.', voice: `I say my answers out loud too, in the voice below${hasKey ? '' : `. Needs a ${T} key`}.` }),
         el('p', { className: 'sub', textContent: 'Voice provider' }),
         picks('Voice provider', Object.entries(TTS_NAMES), tts, (x) => {
-          if (x !== 'voicestudio' && !state[`${x}Key`]) { ui.key = x; note(`Add a ${TTS_NAMES[x]} key to hear me talk.`); } // its key field opens with it
+          if (x !== 'voicestudio' && x !== 'kokoro' && !state[`${x}Key`]) { ui.key = x; note(`Add a ${TTS_NAMES[x]} key to hear me talk.`); } // its key field opens with it
           act(`tts:${x}`);
-        }, 'tts', { fish: 'A voice for each look, acted out with feeling. Billed to your Fish Audio account.', elevenlabs: 'Your ElevenLabs voice. Billed to your ElevenLabs account.', voicestudio: 'The free VoiceStudio app on this computer, in the engine and voices you set up there. Nothing leaves your computer.' }),
+        }, 'tts', { kokoro: 'Free and private: a natural voice that runs on this computer, no key, no account. Feelings come through in its pace.', fish: 'A voice for each look, acted out with feeling. Billed to your Fish Audio account.', elevenlabs: 'Your ElevenLabs voice. Billed to your ElevenLabs account.', voicestudio: 'The free VoiceStudio app on this computer, in the engine and voices you set up there. Nothing leaves your computer.' }),
+        free ? kokoroRows() : null,
         local ? el('div', { className: 'reveal', 'data-anim': 'studio' }, studioRows()) : null,
         local ? el('div', { className: 'reveal', 'data-anim': 'studio-speak' },
           el('p', { className: 'sub', textContent: 'How much it speaks' }),
@@ -805,12 +817,12 @@
             Object.fromEntries(state.fishModels.map((c) => [c.id, `${WHY_LONG[c.id] ?? ''} ${price(c)}`.trim()]))),
           el('p', { className: `why${state.fishFree ? ' late' : ''}`, textContent: state.fishFree ? "No credit left, so it's on Fish's free tier" : WHY[state.fishModel] ?? '' }),
         ) : null,
-        local ? null : el('div', { className: 'setting' },
+        local || free ? null : el('div', { className: 'setting' },
           el('span', {}, `${T} key`, el('small', { textContent: hasKey ? `Saved in ${where()}` : 'Needed for spoken replies' })),
           el('span', { className: 'row-btns' },
             link(ui.key === tts ? 'Cancel' : hasKey ? 'Change' : 'Add', () => toggleKey(tts), { k: `addkey:${tts}`, aria: hasKey ? `Change the ${T} key` : `Add a ${T} key` }),
             hasKey && ui.key !== tts ? armed('Remove', 'Confirm', `${tts}key-remove`, `${tts}key_remove`, `Remove the ${T} key`) : null)),
-        local ? null : keyForm(tts, T, (key) => send({ type: `panel_${tts}key`, key })),
+        local || free ? null : keyForm(tts, T, (key) => send({ type: `panel_${tts}key`, key })),
         tts === 'elevenlabs' ? elevenVoiceRow(state.elevenVoice) : null),
     ];
   }
