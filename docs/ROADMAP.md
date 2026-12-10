@@ -136,20 +136,36 @@ skips every question. Once trust learns your patterns, the plan is to turn `skip
 3. Remote-control portal: **approved**. Plasma X11 is used for full control.
 4. Freedom: ask until trusted. Risky steps always ask (`trust.mjs` `ALWAYS_ASK_RE`), even with "skip Allow" on.
 
-## Progress
+## Progress (2026-12-11)
 
-Phase 0, done so far:
-- [x] `skipallow` test now matches the trust rule (deleting always asks). Suite is green.
-- [x] Sidecar stops writing to a closed pipe, which ends the EPIPE crash storm.
-- [x] Shell never gives up restarting the sidecar (1s, 3s, 10s, 30s, then every minute).
-- [x] Duty Officer: a task that ran rests (goal 24h, commitment 4h, meeting 3h), saved in `duty.json`. This stops the
-      same goal re-running every 5 minutes with an 80k-token prompt.
-- [x] Conversation folds at 40k tokens at most, instead of about 90k.
-- [x] "Insufficient balance" and "connection stopped responding" now count as reasons to switch to a backup model.
-- [ ] Turn on backups in the panel, with a local backup model.
-- [ ] Voice falls back when Gemini Live is out of quota.
-- [ ] Cap output tokens for each model.
-- [ ] CI smoke test of the bundled sidecar (`datadir.mjs` missing from the installed AppImage).
-- [ ] Speed numbers and health page in the panel.
+**Phase 0: solid and fast** — done
+- [x] Duty Officer cooldowns (no more re-running one goal every 5 min); conversation folds at 40k tokens
+- [x] EPIPE crash storm fixed; the shell never gives up restarting the sidecar
+- [x] Balance and connection errors switch to a backup model; replies capped at 16k output tokens
+- [x] `bundle.sh` refuses a bundle that imports local source files; tests green
+- [x] Status page (health and speed) in the panel
+
+**Phase 1: brain** — done
+- [x] Lessons from mistakes ("Lesson: When …" facts), `recall` across past conversations, verify-and-retry rule
+- [ ] Later: embedding search (`nomic-embed-text` in Ollama) once word search isn't enough
+
+**Phase 2: voice** — done
+- [x] Kokoro-82M runs locally in its own process (about 2× faster than real time on this CPU); 16 voices in the panel
+- [x] Voice cues set the pace; Aku's face follows the voice
+- [ ] Later: Piper as an instant fallback; Chatterbox Turbo for emotional lines once a fast enough CPU/GPU is available
+
+**Phase 3: Linux control** — mostly done
+- [x] `system` tool: volume, mic, media (MPRIS), Wi-Fi, Bluetooth, brightness, battery, lock, sleep, notifications
+- [x] Background agents at nice 10, tests at nice 5
+- [ ] Wayland remote-control portal in hands-linux (use the Plasma X11 session for full control until then)
+
+**Phase 4: developer mode** — done
+- [x] `run_tests` (npm/pnpm/yarn/bun, cargo, pytest, go, deno, make; monorepos), test → fix → retest loop, branch before editing
+
+**Phase 5: look** — started
+- [x] Aku lip sync (mouthOpen) and smiles (mouthSmile) from voice loudness and feeling
+- [x] Status page
+- [ ] Svelte rebuild of the panel (kept the current LED/CRT panel for now: a rewrite of 1,500 lines is its own project)
+- [ ] More face shapes in the model (blink, frown, brows) so anger and sadness show, not only smiles
 
 Rough total: about 4 months of focused part-time work.
