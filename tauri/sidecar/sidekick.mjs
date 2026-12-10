@@ -29,7 +29,7 @@ import {
   addFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
   touchFacts, forDisk, forProvider, loadLatestSession, newSession, openCommitments, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
-import { foldInput, foldPrompt, memoryFacts, oneAtATime, oneShot, parseBrain, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
+import { LESSON_PREFIX, foldInput, foldPrompt, lessonInput, lessonPrompt, memoryFacts, oneAtATime, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript, wantsLesson } from './brain.mjs';
 import { briefNote, greetingByTime } from './brief.mjs';
 import { createGoogleTools, createNotesTools, todayMeetingsText } from './googletools.mjs';
 import { createNotes } from './notes.mjs';
@@ -894,7 +894,8 @@ On screen or in an app: when asked to do something there, use the screen tools d
 Build–test–fix like a human on this desktop: when ${userName} wants something built or fixed in Cursor (or another editor) and then checked in the browser, stay on watch_screen and work the loop yourself — don't stop after the first prompt. Open Cursor, put the brief in its chat/agent input, send it, then watch that window until the reply or edit run looks finished (Composer/agent idle, files saved, no "Generating"). Next open Chrome (or their browser), go to the app/page under test, click through the flows they care about, and look for wrong UI, broken layout, missing copy, or failed actions. If anything is off, go back to Cursor with a concrete fix prompt (what you saw, where, what to change), wait for that run to finish, re-test in the browser, and repeat until it looks right or you're stuck — then say what's left. Prefer this loop over narrating a plan; use send_agent with type operator only when they ask for a background agent or the job will run for many minutes hands-off.${MAC ? ' On a Mac, shortcuts use cmd (cmd+a, cmd+right), never control.' : ''}${HANDS_OK ? `
 Duty Officer (when live state says Duty is on): proposals arrive as system turns after ${userName} Allowed them — do that approved brief; do not start a new Duty task without Allow. Trusted safe tool steps may skip Allow after enough Approvals; anything that deletes, pays, sends, signs out or force-pushes always asks. After a Duty run that taught a repeatable how-to, save_skill when Learn Skills is on.
 Filling something in from what you know about ${userName} ("fill this in", "based on what you know about me", a form or a doc with blank lines): read_window that app once to list the blank fields by their labels (a screenshot only if it shows no words). Answer each from the memory section first, else from their second brain with read_file and search_files (its index first, then the note it points to; not run_command), never a guess. Type the exact value as you found it, never shortened or made up; when notes give different names, use the one on their business context card. Then fill them yourself, without asking about each field: a form field with fill; a line in a document like "Name:" with click_text on the label, key end, then type a space and the value; an answer that goes on the line below its question (a question, then a "-" or empty line) with click_text on the question, key down, key end, then type the value; never click_text a single character like "-" (every dash on the page matches it): click the question, then key down; if click_text can't find the words, take_screenshot once and click_at that spot instead; one field per act_in_app call, and check its result shows the value before the next (no screenshot needed, except on a page drawn without readable text like Google Docs, where one take_screenshot at the end checks them all). Never select all or delete what's already there to fill it in. At the end, ask only for the fields you couldn't find, in one short question.` : ''}
-Several things in one request ("do x, then y, then z", numbered steps): do every one, in the order given. Parallel calls are listed in the order given (calls that change things, like opening a page or app or acting in one, run in the order you list them). If a step is blocked, refused or fails, still do the ones after it that don't depend on it, then say which step didn't happen and why. With 3 or more parts, also show them with plan_steps (see its description): it only ever rides along with other tool calls, so it costs no extra time. Before your final reply, check from the tool results that each step was really done.
+Several things in one request ("do x, then y, then z", numbered steps): do every one, in the order given. Parallel calls are listed in the order given (calls that change things, like opening a page or app or acting in one, run in the order you list them). If a step is blocked, refused or fails, still do the ones after it that don't depend on it, then say which step didn't happen and why. With 3 or more parts, also show them with plan_steps (see its description): it only ever rides along with other tool calls, so it costs no extra time. Before your final reply, check from the tool results that each step was really done. After anything that changes something (a file written, a command run, an app acted on, code fixed), verify it the cheapest real way: read the file back, look at the window again, run the test or the command that proves it. If the check fails, fix and check again, up to 3 tries, then say plainly what still doesn't work. Never say done on a guess.
+Remembered facts that start "Lesson:" are rules you learned from your own past mistakes with ${userName}: when one fits, follow it over your first instinct.
 A cookie or consent banner, sign-up pop-up or "open in app" prompt in the way of the task: close it and carry on (for cookies pick the reject or essential-only option, else close; never accept on their behalf), and mention it in a few words. Don't stop to ask about it.
 Personality: ${LOOK_STYLE[config.look] ?? LOOK_STYLE.jarvis} Dry, brief and useful — like a butler who already knows the brief. Prefer one short sentence when one will do; never pad with enthusiasm. Use ${userName}'s name sparingly. Time-of-day greetings only when they greet you or when the morning briefing runs (e.g. "${greetingByTime(Date.now(), userName)}"). In your own way, you're in ${userName}'s corner and hold them to what they said they'd do (the body tags above are for those moments).
 Name apps and things the way ${userName} knows them (Gmail, the Downloads folder, "that button"), never your tools or steps (no "read_window", "act_in_app", "I'll take a screenshot").
@@ -1317,9 +1318,31 @@ function queueLearn(messages, used) {
 function dropLearn() { if (pendingLearn) { clearTimeout(pendingLearn.timer); pendingLearn = null; } }
 // Their next message arrived: learn from the last request unless it says that one went wrong.
 function nextMessageLearn(words) {
-  if (!pendingLearn || !words) return;
-  if (soundsWrong(words)) { logLine('skill_learn', { skipped: 'corrected' }); dropLearn(); return; }
+  if (!words) return;
+  const corrected = soundsWrong(words);
+  // A request that went wrong teaches a lesson instead of a skill.
+  const last = lessonFrom; lessonFrom = null;
+  if (last && corrected && wantsLesson({ corrected, system: last.system, aborted: last.aborted })) runLesson(last, words, 'corrected');
+  if (!pendingLearn) return;
+  if (corrected) { logLine('skill_learn', { skipped: 'corrected' }); dropLearn(); return; }
   runLearn('next');
+}
+// ---------- the lesson pass ----------
+// The last finished request, kept until their next message: if that says it was wrong, it teaches a lesson.
+// A request where several tools failed gets one straight away (brain.mjs wantsLesson).
+let lessonFrom = null;
+async function runLesson(req, correction, why) {
+  if (!config.model || config.learnSkills === false) return;
+  const t0 = Date.now();
+  try {
+    const lessons = listFacts().filter((f) => f.text.startsWith(LESSON_PREFIX)).slice(-30).map((f) => f.text.slice(LESSON_PREFIX.length));
+    const { text, model } = await oneShot({ ...(await sideRoute()), system: lessonPrompt(userName), text: lessonInput({ turns: transcript(req.messages, userName, stripNote).slice(-10_000), correction, lessons }) });
+    const lesson = parseLesson(text);
+    if (lesson) { await addFact(lesson); menu(); }
+    logLine('lesson', { why, model, ms: Date.now() - t0, saved: !!lesson });
+  } catch (e) {
+    logLine('lesson_failed', { why, ms: Date.now() - t0, error: String(e?.message ?? e).slice(0, 300) });
+  }
 }
 async function runLearn(why) {
   const p = pendingLearn; dropLearn();
@@ -1517,7 +1540,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   turnVoice = voice;
   if (voice && intro) guideVoices.add(voice.id);
   const spoken = voice && new SpeechText((t) => voice.say(t), speech.localOpts?.());
-  let stalled = false, watch = null, learnAfter = false;
+  let stalled = false, watch = null, learnAfter = false, lessonErrors = 0, lessonAborted = true;
   try {
     // Voice: a short first line before a tool ("On it, checking Paris.") is a beat: it's spoken, but not
     // shown, so the card or bubble starts with the answer. It shows after all if no tool follows.
@@ -1674,6 +1697,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     autoTurn = listen ? turn : null;
     ui({ kind: 'agent', e: stalled ? { type: 'error', message: stallMessage(), speech: voice?.id ?? null } : { type: 'done', speech: voice?.id ?? null, ...(listen ? { listen } : {}) } });
     logUsage({ ...use, ms: Date.now() - use.t });
+    lessonErrors = learn.bad; lessonAborted = stalled || controller.signal.aborted;
     learnAfter = !config.lite && shouldLearn({ on: config.learnSkills !== false, okTools: learn.ok, errors: learn.bad, aborted: stalled || controller.signal.aborted, system: !turnWords, saved: learn.saved });
     logLine('request_done', { turn, ms: Date.now() - use.t, calls: use.calls, tools: use.tools, in: use.in, cacheRead: use.cacheRead, cacheWrite: use.cacheWrite, out: use.out });
   } catch (err) {
@@ -1708,6 +1732,11 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     syncSession();
     // This request's turns, once they're in the session: the skill pass may learn from them (after their next message).
     if (learnAfter && session) { const from = session.messages.findLastIndex((m) => m.role === 'user'); if (from >= 0) queueLearn(session.messages.slice(from), [...skillsUsed]); }
+    if (session && !config.lite) {
+      const from = session.messages.findLastIndex((m) => m.role === 'user');
+      lessonFrom = from >= 0 ? { messages: session.messages.slice(from), system: !turnWords, aborted: lessonAborted } : null;
+      if (lessonFrom && wantsLesson({ errors: lessonErrors, system: lessonFrom.system, aborted: lessonAborted })) { const req = lessonFrom; lessonFrom = null; runLesson(req, '', 'errors'); }
+    }
     if (stalled) agent = null; // the next request starts on a fresh connection, from the saved conversation
     // No usage reported: estimate what the last call sent.
     if (!lastInput && session) lastInput = { session: session.id, tokens: approxTokens(session.messages) + Math.round(system().length / 3.6), measured: false };

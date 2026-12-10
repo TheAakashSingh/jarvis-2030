@@ -13,7 +13,8 @@ import { allows as trustAllows, isAlwaysAsk, record as trustRecord } from './tru
 import { CARDS, DrawArgs, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, resolveTargets, wholeLines } from './draw.mjs';
 import { plain } from './intro.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
-import { addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
+import { DIR as DATA_DIR, addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
+import { recall } from './recall.mjs';
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
@@ -1175,6 +1176,12 @@ A drawing stays until the user clears it or the window changes; your next drawin
       name: 'forget_fact', description: 'Delete a saved fact that is wrong or that the user asks you to forget. Ids are in the memory section of the <live-state> block.',
       parameters: z.object({ id: z.string() }),
       execute: async ({ id }) => { const f = await forgetFact(id); if (!f) throw new Error(`No fact with id ${id}.`); return `Forgot: ${f.text}`; },
+    },
+    {
+      name: 'recall',
+      description: `Search everything said in past conversations with ${userName} on this computer (older than what you can see now, including turns folded into a summary). Use it when they refer to something from before ("what did we decide about…", "the thing I told you last week", "that error from yesterday") and it isn't in your context or remembered facts. Give the distinctive words to look for. Returns dated snippets, best first.`,
+      parameters: z.object({ query: z.string().describe('Distinctive words to look for, e.g. "deepseek api key error"') }),
+      execute: async ({ query }) => recall(path.join(DATA_DIR, 'sessions'), query, { userName }),
     },
     {
       // The step trail on screen. Free to call: always alongside other tool calls, never in a turn of its own.
