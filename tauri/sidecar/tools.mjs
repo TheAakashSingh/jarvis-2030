@@ -15,6 +15,7 @@ import { plain } from './intro.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
 import { DIR as DATA_DIR, addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
 import { recall } from './recall.mjs';
+import { detectProjects, failureTail, findProjectDir, summarizeTests } from './devproject.mjs';
 import { SYSTEM_ACTIONS, batteryWords, bluetoothWords, connectionsWords, findDevice, mprisPlayers, systemPlan, volumeWords } from './linuxsys.mjs';
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
@@ -23,7 +24,7 @@ import { createLiveWatch, lookingText } from './livewatch.mjs';
 
 /** Tools slow enough to want a spoken beat first ("One sec."). In a Live call they also don't block it: she says the
  *  beat and stays free. */
-export const SLOW_TOOLS = new Set(['web_search', 'web_fetch', 'see_photo', 'take_screenshot', 'read_window', 'act_in_app', 'run_command', 'search_files', 'list_windows', 'watch_screen']);
+export const SLOW_TOOLS = new Set(['run_tests', 'web_search', 'web_fetch', 'see_photo', 'take_screenshot', 'read_window', 'act_in_app', 'run_command', 'search_files', 'list_windows', 'watch_screen']);
 
 const HOME = os.homedir();
 export const expand = (p) => path.resolve(String(p).replace(/^~(?=$|\/|\\)/, HOME));
@@ -1230,6 +1231,47 @@ A drawing stays until the user clears it or the window changes; your next drawin
         return plan.all ? outs.filter(Boolean).join('\n') : `Done: ${plan.what}.${last ? `\n${last}` : ''}`;
       },
     }] : []),
+    {
+      name: 'run_tests',
+      description: `Run a code project's own tests and get a short verdict: passed/failed counts, the failing tests, the end of the output, and the git branch. It finds the project (a path, or a name in ~/Desktop/mine, ~/Desktop, ~/projects, ~/code, ~/src, the second brain's projects) and how it's tested (npm/pnpm/yarn/bun, cargo, pytest, go, deno, make), also in subfolders of a monorepo. Use it for "run the tests", "is X passing", and after every fix to prove it. Several test suites in one repo: name the subfolder in which (e.g. "tauri/sidecar").`,
+      parameters: z.object({
+        project: z.string().describe('A folder path, or a project name like "jarvis-2030"'),
+        which: z.string().optional().describe('For a repo with several test suites: part of the subfolder path or package name'),
+      }),
+      timeoutMs: 20 * 60_000,
+      execute: async ({ project, which }, ctx) => {
+        if (!allowActions()) throw new Error(actionsOff);
+        const roots = [fileDir() && path.join(fileDir(), 'projects'), path.join(HOME, 'Desktop', 'mine'), path.join(HOME, 'Desktop'), path.join(HOME, 'projects'), path.join(HOME, 'code'), path.join(HOME, 'src'), path.join(HOME, 'dev'), HOME].filter(Boolean);
+        const dir = findProjectDir(/^~|^[\\/]|^[a-z]:[\\/]/i.test(project) ? expand(project) : project, roots);
+        if (!dir) throw new Error(`Couldn't find a project called "${project}". Give its folder path.`);
+        const all = detectProjects(dir);
+        if (!all.length) throw new Error(`No tests found in ${dir} (looked for package.json test scripts, Cargo.toml, pytest, go.mod, deno.json and a Makefile test target, three folders deep).`);
+        const w = String(which ?? '').toLowerCase();
+        const pick = w ? all.find((p) => path.relative(dir, p.dir).toLowerCase().includes(w) || p.name.toLowerCase().includes(w)) : all[0];
+        if (!pick) throw new Error(`No test suite in ${dir} matches "${which}". There are: ${all.map((p) => path.relative(dir, p.dir) || '.').join(', ')}.`);
+        const cmd = pick.test.join(' ');
+        if (!(await confirm(`Run the tests in ${path.relative(HOME, pick.dir) || pick.dir} (\`${cmd}\`)? They run the project's own code.`, ctx, { pattern: `run_tests:${pick.dir}` }))) throw new Error(`${userName} said no, so the tests didn't run.`);
+        const git = await run('git', ['-C', pick.dir, 'status', '--short', '--branch'], { timeout: 10_000 });
+        const branch = git.err ? null : git.stdout.split('\n')[0].replace(/^## /, ''), dirty = git.err ? 0 : git.stdout.split('\n').slice(1).filter(Boolean).length;
+        const t0 = Date.now();
+        const [bin, ...args] = pick.test;
+        // Below the apps in front (nice), without colour codes, as CI would.
+        const r = await run(LINUX || process.platform === 'darwin' ? 'nice' : bin, LINUX || process.platform === 'darwin' ? ['-n', '5', bin, ...args] : args, { cwd: pick.dir, timeout: 15 * 60_000, env: { ...process.env, CI: '1', FORCE_COLOR: '0', NO_COLOR: '1' } });
+        const out = `${r.stdout}\n${r.stderr}`;
+        const code = r.err ? (typeof r.err.code === 'number' ? r.err.code : 1) : 0;
+        if (r.err?.killed) return `Tests in ${pick.dir} timed out after 15 minutes (\`${cmd}\`).\n${failureTail(out, 3000)}`;
+        if (r.err?.code === 'ENOENT') throw new Error(`\`${bin}\` isn't installed, so the ${pick.kind} tests can't run.`);
+        const s = summarizeTests(out, code);
+        const others = all.filter((p) => p !== pick).map((p) => path.relative(dir, p.dir) || '.');
+        return [
+          `${s.verdict.toUpperCase()}: ${s.summary} — ${pick.name} (${pick.kind}) in ${pick.dir}, \`${cmd}\`, ${Math.round((Date.now() - t0) / 1000)} s.`,
+          branch ? `Git: ${branch}${dirty ? `, ${dirty} changed file${dirty === 1 ? '' : 's'}` : ', clean'}.` : 'Not a git repository.',
+          s.failures.length ? `Failing: ${s.failures.join('; ')}` : '',
+          others.length ? `Other test suites here (which=…): ${others.join(', ')}` : '',
+          s.verdict === 'passed' ? '' : `Output (end):\n${failureTail(out)}`,
+        ].filter(Boolean).join('\n');
+      },
+    },
     {
       name: 'recall',
       description: `Search everything said in past conversations with ${userName} on this computer (older than what you can see now, including turns folded into a summary). Use it when they refer to something from before ("what did we decide about…", "the thing I told you last week", "that error from yesterday") and it isn't in your context or remembered facts. Give the distinctive words to look for. Returns dated snippets, best first.`,
