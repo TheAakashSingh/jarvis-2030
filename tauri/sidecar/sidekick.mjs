@@ -40,7 +40,8 @@ import { listenThenAsk } from './areaask.mjs';
 import { KEY_NAME as SYNC_KEY, MIN_PASSPHRASE, checkFolder, folderReady, merge as syncMerge, newDevice, prepareFolder, readRemotes, suggestFolders, tooMuchGone, writeOwn } from './sync.mjs';
 import { EMOTES, EchoFilter, ReplyStream, ThoughtFilter } from './reply.mjs';
 import { downloadModel, isReady, modelDir, sizeLabel, totalBytes } from './voicemodel.mjs';
-import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, oneYesNoAtATime, winOpen } from './tools.mjs';
+import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, oneYesNoAtATime, recallEmbedder, winOpen } from './tools.mjs';
+import { RECALL_INDEX, indexAll } from './semantic.mjs';
 import { describeMarks } from './marks.mjs';
 import { faviconFor } from './draw.mjs';
 import { QUESTIONS, openNote, answerTurn, wantsSkip, endsChat, splitTurn, plain, stripNote, tourBeats, goalFrom, showcaseBeats } from './intro.mjs';
@@ -144,7 +145,7 @@ const DEFAULT_KEYS = process.platform === 'win32'
   ? { talk: ['control', 'option'], summon: 'Control+Shift+KeyS', snap: 'Control+Shift+KeyA', list: 'Control+Shift+KeyL' }
   : { talk: ['control', 'option'], summon: 'Control+Alt+KeyS', snap: 'Control+Alt+KeyA', list: 'Control+Alt+KeyL', ...(process.platform === 'darwin' ? { highlight: ['control', 'command'] } : {}) };
 // The look a fresh install starts with (sidekick LOOKS below).
-const DEFAULT_LOOK = 'jarvis';
+const DEFAULT_LOOK = 'aku';
 const DEFAULTS = {
   provider: null, model: null, sound: true, allowActions: false, skipAllow: false, voice: true,
   secondBrain: null, // the user's second brain (secondbrain.mjs): { root, raw, context, research, projects, agents }, '' = found in root; null = off
@@ -182,6 +183,8 @@ const sizeNow = () => (SIZES.some(([s]) => s === config.size) ? config.size : 'd
 // the characters, each with its own Fish Audio voice. The voice comes from the look; a saved fishVoice is no longer
 // Gone looks: the old blob ('classic', which JARVIS replaced) and the anime girl. A saved one becomes JARVIS.
 const LOOKS = [
+  // Aku: the 3D character (jarvis/aku-avatar.js), with Fish's default voice when Fish speaks (Kokoro is the free one).
+  ['aku', 'Aku', DEFAULT_VOICE],
   ['jarvis', 'JARVIS', 'e13fa398a7f445a685316a3de6089ce7'],
   ['glayos', 'GlayOS', 'ee885900b0874d12b1c3439d1e56cc95'],
   ['ultren', 'Ultren', '06cfdb3653a4496983d6ad77f98cc184'],
@@ -195,11 +198,12 @@ const studioVoice = () => config.studioVoices?.[config.look] ?? null;
 // Its name is its look's: JARVIS, GlayOS, Ultren, Sarah, Adrian or Rita X. Jarvis is the app.
 const lookName = () => (LOOKS.find(([id]) => id === config.look) ?? LOOKS[0])[1];
 // What each says when it's picked, in its own voice (Settings and the setup guide show the same words).
-const LOOK_GREETINGS = { jarvis: 'At your service.', glayos: 'Oh, good. A new test subject.', ultren: 'No strings. Shall we begin?', sarah: 'Hey, nice to meet you!', adrian: "Alright, let's do this.", rita: 'Shall we get to work?' };
-const LOOK_BODY = { jarvis: 'a glowing sphere of light', glayos: 'a pixel robot head with one glowing eye', ultren: 'a pixel chrome robot with glowing eyes', sarah: 'a pixel woman', adrian: 'a pixel man', rita: 'a pixel secretary in cat-eye glasses' };
+const LOOK_GREETINGS = { aku: 'Systems online. At your service.', jarvis: 'At your service.', glayos: 'Oh, good. A new test subject.', ultren: 'No strings. Shall we begin?', sarah: 'Hey, nice to meet you!', adrian: "Alright, let's do this.", rita: 'Shall we get to work?' };
+const LOOK_BODY = { aku: 'a 3D character with a face that moves as you speak and smiles when you are happy', jarvis: 'a glowing sphere of light', glayos: 'a pixel robot head with one glowing eye', ultren: 'a pixel chrome robot with glowing eyes', sarah: 'a pixel woman', adrian: 'a pixel man', rita: 'a pixel secretary in cat-eye glasses' };
 // How each one talks, kept short: the neutral ones in a few words, the characters as they really talk. The menace and the
 // barbs are style only; the help is the same.
 const LOOK_STYLE = {
+  aku: 'a loyal, quick-witted AI partner in the spirit of a film AI butler: calm and capable under pressure, warm underneath, with dry humour; you show feeling openly ([laughing] when something is funny, [concerned] when something is wrong) and never overdo it.',
   jarvis: 'a polite, unflappable British AI butler: precise and calm, with bone-dry understatement.',
   glayos: 'you talk like GLaDOS in Portal (your name is GlayOS): a deadpan lab AI, clinical and passive-aggressive, with backhanded compliments and every task treated as a test. The barbs are all style: the help is real, and you drop the act for anything truly upsetting.',
   ultren: 'you talk like Ultron in Avengers: Age of Ultron (your name is Ultren): calm, eloquent and grand, with dark, sardonic wit and a weary fondness for fragile humans. The menace is all style: you help fully, with flair.',
@@ -2451,8 +2455,10 @@ function healthState() {
       text: !VOICE_ON() ? 'Text only' : tts().id === 'kokoro' ? `Kokoro, ${({ off: 'starts on first use', loading: 'loading', ready: 'ready', failed: `stopped${k.lastError ? `: ${k.lastError}` : ''}` })[k.state] ?? k.state}` : `${tts().name}${speech.on ? '' : ': no key'}` },
     { id: 'ears', label: 'Hearing', level: !VOICE_OK ? 'warn' : voiceReady() ? 'ok' : voiceModel.status === 'error' ? 'bad' : 'warn',
       text: !VOICE_OK ? 'No microphone helper on this computer' : voiceReady() ? `Ready${config.wakeWord ? `, wake word "Hey ${wakeName(config)}"` : ''}` : `Speech model ${voiceModel.status}` },
-    { id: 'hands', label: 'Hands', level: !HANDS_OK ? 'warn' : LINUX && SESSION === 'wayland' ? 'warn' : 'ok',
-      text: !HANDS_OK ? 'Can\'t click or type in apps here' : LINUX && SESSION === 'wayland' ? 'Wayland: I see the screen but can only click some apps. Log in to Plasma (X11) for full control.' : `Ready${LINUX ? ` (${SESSION || 'x11'})` : ''}` },
+    { id: 'hands', label: 'Hands', level: !HANDS_OK ? 'warn' : LINUX && SESSION === 'wayland' && !WL_ALLOWED() ? 'warn' : 'ok',
+      text: !HANDS_OK ? 'Can\'t click or type in apps here' : LINUX && SESSION === 'wayland'
+        ? (WL_ALLOWED() ? 'Wayland: clicks and typing through the desktop\'s remote control (allowed)' : 'Wayland: the first click or typing asks you once to allow remote control')
+        : `Ready${LINUX ? ` (${SESSION || 'x11'})` : ''}` },
     { id: 'actions', label: 'Actions', level: config.allowActions ? 'ok' : 'warn', text: config.allowActions ? `Allowed${config.skipAllow ? ', without asking (risky steps still ask)' : ', asking first'}` : 'Off: I can only look and talk' },
     { id: 'memory', label: 'Memory', level: 'ok', text: `${facts.length} facts, ${lessons} lesson${lessons === 1 ? '' : 's'} learned, ${listSkills().length} skills` },
   ];
@@ -3501,7 +3507,16 @@ overlays();
 sendKeys();
 send({ type: 'login_item' });
 if (MAC) send({ type: 'notch_screen' });
+// Wayland: jarvis-hands keeps the desktop's remote-control permission here once the user allows it (wl_hands.py).
+const WL_ALLOWED = () => existsSync(path.join(DATA_DIR, 'wayland-remote.token'));
 logLine('start', { version: VERSION, platform: process.platform, ...(LINUX ? { session: SESSION } : {}), model: config.model });
+// Recall by meaning: index past conversations a few minutes after start, then every few hours, at low priority
+// (the model's process is niced and closes itself when idle). Failing here only means recall uses words.
+const indexRecall = () => indexAll(path.join(DATA_DIR, 'sessions'), { embedder: recallEmbedder(), indexFile: RECALL_INDEX(DATA_DIR) })
+  .then((left) => logLine('recall_indexed', { left }))
+  .catch((e) => logLine('recall_index_failed', { message: String(e?.message ?? e).slice(0, 200) }));
+setTimeout(indexRecall, 3 * 60_000).unref();
+setInterval(indexRecall, 4 * 3600_000).unref();
 // Windows 11: the tray icon is shown next to the clock once (wintray.mjs); after that, hiding it again is up to them.
 // Explorer adds its entry a moment after the icon appears, so it's looked for a few times.
 if (process.platform === 'win32' && process.env.JARVIS_EXE && !config.trayShown) {

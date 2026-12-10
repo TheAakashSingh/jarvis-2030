@@ -14,7 +14,10 @@ import { CARDS, DrawArgs, LIMITS, checkDraw, createLists, createParts, createPho
 import { plain } from './intro.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
 import { DIR as DATA_DIR, addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
-import { recall } from './recall.mjs';
+import { RECALL_INDEX, createEmbedder, semanticRecall } from './semantic.mjs';
+// One meaning model for recall, shared by every agent and the background indexing (sidekick.mjs).
+let embedderOne = null;
+export const recallEmbedder = () => (embedderOne ??= createEmbedder({ cacheDir: path.join(DATA_DIR, 'models', 'embed') }));
 import { detectProjects, failureTail, findProjectDir, summarizeTests } from './devproject.mjs';
 import { SYSTEM_ACTIONS, batteryWords, bluetoothWords, connectionsWords, findDevice, mprisPlayers, systemPlan, volumeWords } from './linuxsys.mjs';
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
@@ -1274,9 +1277,9 @@ A drawing stays until the user clears it or the window changes; your next drawin
     },
     {
       name: 'recall',
-      description: `Search everything said in past conversations with ${userName} on this computer (older than what you can see now, including turns folded into a summary). Use it when they refer to something from before ("what did we decide about…", "the thing I told you last week", "that error from yesterday") and it isn't in your context or remembered facts. Give the distinctive words to look for. Returns dated snippets, best first.`,
-      parameters: z.object({ query: z.string().describe('Distinctive words to look for, e.g. "deepseek api key error"') }),
-      execute: async ({ query }) => recall(path.join(DATA_DIR, 'sessions'), query, { userName }),
+      description: `Search everything said in past conversations with ${userName} on this computer (older than what you can see now, including turns folded into a summary), by meaning as well as words: "that thing about my laptop being slow" finds a talk about high CPU. Use it when they refer to something from before ("what did we decide about…", "the thing I told you last week", "that error from yesterday") and it isn't in your context or remembered facts. Returns dated snippets, best first.`,
+      parameters: z.object({ query: z.string().describe('What to look for, in a few words or a short sentence, e.g. "deepseek api key error"') }),
+      execute: async ({ query }) => semanticRecall(path.join(DATA_DIR, 'sessions'), query, { embedder: recallEmbedder(), indexFile: RECALL_INDEX(DATA_DIR), userName }),
     },
     {
       // The step trail on screen. Free to call: always alongside other tool calls, never in a turn of its own.
