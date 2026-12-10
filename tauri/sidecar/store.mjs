@@ -185,9 +185,12 @@ export const SUMMARY_HEAD = '[Summary of the earlier conversation, written by th
 export const isSummary = (m) => m?.role === 'user' && typeof m.content === 'string' && m.content.startsWith(SUMMARY_HEAD);
 
 /** Input tokens at which the conversation is folded: 75 % of the request budget, or JARVIS_COMPACT_AT. */
+// Fold well before the budget too: every request resends the whole conversation, so a 90K one is slow to first
+// word even when cached. Past this the older turns become a summary (planFold keeps the newest quarter, ~10K, word for word).
+export const FOLD_AT_MOST = 40_000;
 export function compactTrigger(budgetTokens, override = process.env.JARVIS_COMPACT_AT) {
   const n = Number(override);
-  return n > 0 ? n : Math.round(budgetTokens * 0.75);
+  return n > 0 ? n : Math.min(Math.round(budgetTokens * 0.75), FOLD_AT_MOST);
 }
 
 // Words and tool ids per message, like Claude Code's resume check: what was folded must still be the start.

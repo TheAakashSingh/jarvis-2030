@@ -9,6 +9,11 @@ const err = (message, extra = {}) => Object.assign(new Error(message), extra);
 // What is a limit
 assert.equal(limitFrom(err('429 Too Many Requests'), now).kind, 'limit');
 assert.equal(limitFrom(err('Rate limit exceeded'), now).kind, 'limit');
+// Seen in real logs: DeepSeek's empty balance and a provider that stopped answering must switch to a backup too.
+assert.equal(limitFrom(err('402 Insufficient Balance code=insufficient_balance_error'), now).kind, 'credit');
+assert.equal(limitFrom(err('insufficient_balance_error'), now).kind, 'credit');
+assert.equal(limitFrom(err('The connection to the API provider stopped responding after 5 automatic retries.'), now).kind, 'down');
+assert.equal(limitFrom(err('Connection error.'), now).kind, 'down');
 assert.equal(limitFrom(err("You've hit your usage limit"), now).kind, 'limit');
 assert.equal(limitFrom(err('Request failed', { status: 429 }), now).kind, 'limit');
 assert.equal(limitFrom(err('boom', { cause: err('quota exceeded for this project') }), now).kind, 'limit', 'found in the chain');

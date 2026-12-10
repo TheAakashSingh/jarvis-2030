@@ -37,7 +37,8 @@ pub(crate) static QUITTING: AtomicBool = AtomicBool::new(false);
 // Bumped per spawn, so a process replaced by a manual restart doesn't trigger an automatic one.
 static GENERATION: AtomicUsize = AtomicUsize::new(0);
 static CRASHES: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
-const BACKOFF_SECS: [u64; 3] = [1, 3, 10];
+const BACKOFF_SECS: [u64; 4] = [1, 3, 10, 30];
+const RETRY_EVERY_SECS: u64 = 60;
 
 pub(crate) fn spawn_sidecar(app: &AppHandle) {
     let Some(node) = find_node() else {
@@ -99,11 +100,13 @@ pub(crate) fn spawn_sidecar(app: &AppHandle) {
             crashes.len()
         };
         let app2 = app.clone();
+        // Never give up for good: past the quick retries, say so in the menu and keep trying once a minute.
+        let wait = BACKOFF_SECS.get(attempt - 1).copied().unwrap_or(RETRY_EVERY_SECS);
         if attempt > BACKOFF_SECS.len() {
-            let _ = app.run_on_main_thread(move || fallback_menu(&app2, "Jarvis stopped"));
-            return;
+            let app3 = app.clone();
+            let _ = app.run_on_main_thread(move || fallback_menu(&app3, "Jarvis keeps stopping; retrying every minute"));
         }
-        thread::sleep(Duration::from_secs(BACKOFF_SECS[attempt - 1]));
+        thread::sleep(Duration::from_secs(wait));
         if QUITTING.load(Ordering::SeqCst) || GENERATION.load(Ordering::SeqCst) != generation {
             return;
         }

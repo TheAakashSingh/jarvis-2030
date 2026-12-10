@@ -57,7 +57,7 @@ import { DEFAULT_VOICE, FISH_CHOICES } from './fish.mjs';
 import { ELEVEN_DEFAULT_VOICE, isElevenVoiceId } from './elevenlabs.mjs';
 import { authUrl, emailFromIdToken, exchangeCode, isGoogleClientId, isGoogleClientSecret, listEvents, listenForCode, pkce, refreshAccess } from './googleauth.mjs';
 import { ALERT_KINDS, DEFAULT_ALERTS, createAlerts } from './alerts.mjs';
-import { DUTY_MINS, DEFAULT_DUTY_MINS, canDutyTick, dutyKindPattern, dutyQuiet, dutyRunText, listenDutyMins, pickDutyCandidate } from './duty.mjs';
+import { DUTY_MINS, DEFAULT_DUTY_MINS, canDutyTick, dutyCooldown, dutyKindPattern, dutyQuiet, dutyRunText, listenDutyMins, pickDutyCandidate } from './duty.mjs';
 import { allows as trustAllows, clearDeny, deny as trustDeny, denied as trustDenied, listTrust, record as trustRecord, trustedCount } from './trust.mjs';
 import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
@@ -77,7 +77,21 @@ import { getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, removeJob, t
 import { z } from 'zod';
 
 console.log = console.info = (...a) => console.error(...a);
-const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
+// The app reads stdout. Once it's gone (quit, crash, restart), writing there throws EPIPE on every message: stop
+// writing, let the stdin 'close' handler save and exit, and exit ourselves if that never comes.
+let stdoutGone = false;
+const send = (o) => {
+  if (stdoutGone) return;
+  try { process.stdout.write(JSON.stringify(o) + '\n'); } catch (e) { onStdoutError(e); }
+};
+function onStdoutError(e) {
+  if (e?.code !== 'EPIPE' && e?.code !== 'ERR_STREAM_DESTROYED') { console.error('stdout error:', e); return; }
+  if (stdoutGone) return;
+  stdoutGone = true;
+  console.error('[sidekick] the app closed its end of the pipe; exiting');
+  setTimeout(() => process.exit(0), 3500).unref();
+}
+process.stdout.on('error', onStdoutError);
 // While the setup guide is open, Sidekick talks through it instead of the desktop overlay.
 let onboarding = false;
 let focusBlock = null, focusTimer = null; // focus mode (below)
@@ -3253,8 +3267,13 @@ scheduleJobs();
 
 // Duty Officer: every dutyMins, propose one task and ask Allow / Not now / Never this before any work.
 let dutyTimer = null, dutyProposing = false;
-const dutySnoozed = new Map(); // key → until ms
-function dutySnooze(key, ms = 6 * 3600_000) { dutySnoozed.set(key, Date.now() + ms); }
+// key → until ms. Kept in duty.json so a restart doesn't rerun what just ran.
+const DUTY_FILE = path.join(DATA_DIR, 'duty.json');
+const dutySnoozed = new Map(Object.entries(readJson(DUTY_FILE)?.snoozed ?? {}).filter(([, t]) => Number(t) > Date.now()).map(([k, t]) => [k, Number(t)]));
+function dutySnooze(key, ms = 6 * 3600_000) {
+  dutySnoozed.set(key, Date.now() + ms);
+  writeJson(DUTY_FILE, { version: 1, snoozed: Object.fromEntries(dutySnoozed) });
+}
 function dutySnoozeActive(key, now = Date.now()) {
   const until = dutySnoozed.get(key);
   if (until == null) return false;
@@ -3313,6 +3332,7 @@ async function dutyTick() {
       await trustRecord(kindPat, true);
     }
     logLine('duty', { action: 'allow', key: cand.key, kind: cand.kind });
+    dutySnooze(cand.key, dutyCooldown(cand));
     enqueue(dutyRunText(cand, { userName }));
   } finally {
     dutyProposing = false;
