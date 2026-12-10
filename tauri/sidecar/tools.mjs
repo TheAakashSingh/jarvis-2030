@@ -15,6 +15,7 @@ import { plain } from './intro.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
 import { DIR as DATA_DIR, addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
 import { recall } from './recall.mjs';
+import { SYSTEM_ACTIONS, batteryWords, bluetoothWords, connectionsWords, findDevice, mprisPlayers, systemPlan, volumeWords } from './linuxsys.mjs';
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
@@ -1177,6 +1178,58 @@ A drawing stays until the user clears it or the window changes; your next drawin
       parameters: z.object({ id: z.string() }),
       execute: async ({ id }) => { const f = await forgetFact(id); if (!f) throw new Error(`No fact with id ${id}.`); return `Forgot: ${f.text}`; },
     },
+    ...(LINUX ? [{
+      name: 'system',
+      description: `Control this Linux computer directly, faster and safer than run_command: volume and mic, media playback (any player: Spotify, browser, VLC), Wi-Fi, Bluetooth, screen brightness, battery, lock, sleep, desktop notifications. Use it whenever ${userName} asks for one of these ("turn it up", "pause the music", "is Bluetooth on", "dim the screen", "how much battery"). Reading status and harmless changes run at once; turning radios off, locking and sleep ask first. Wi-Fi only joins saved networks.`,
+      parameters: z.object({
+        action: z.enum(SYSTEM_ACTIONS),
+        value: z.union([z.number(), z.string()]).optional().describe('A percent for volume_set/up/down and brightness_set; a network name for wifi_connect; a device name or address for bluetooth_connect/disconnect; the message for notify'),
+      }),
+      execute: async ({ action, value }, ctx) => {
+        const backlight = await fs.readdir('/sys/class/backlight').then((d) => d[0] ?? null).catch(() => null);
+        const maxBrightness = backlight ? Number(await fs.readFile(`/sys/class/backlight/${backlight}/max_brightness`, 'utf8').catch(() => 0)) || null : null;
+        const plan = systemPlan(action, value, { backlight, maxBrightness });
+        if (plan.error) throw new Error(plan.error);
+        if (plan.level !== 'read' && !allowActions()) throw new Error(actionsOff);
+        if (plan.level === 'ask' && !(await confirm(`Jarvis wants to ${plan.what}.`, ctx, { pattern: `system:${action}` }))) throw new Error(`${userName} said no, so I didn't ${plan.what}.`);
+        const step = async ([bin, ...args]) => {
+          const r = await run(bin, args, { timeout: 15_000 });
+          if (r.err) throw new Error(`${bin} failed: ${(r.stderr || r.err.message).trim().slice(0, 300)}`);
+          return r.stdout.trim();
+        };
+        // Media: MPRIS over D-Bus, to the first player that answers (playerctl isn't installed everywhere).
+        if (plan.mpris !== undefined) {
+          const names = mprisPlayers(await step(['gdbus', 'call', '--session', '--dest', 'org.freedesktop.DBus', '--object-path', '/org/freedesktop/DBus', '--method', 'org.freedesktop.DBus.ListNames']));
+          if (!names.length) return 'No media player is running.';
+          const out = [];
+          for (const n of names) {
+            const get = (prop) => step(['gdbus', 'call', '--session', '--dest', n, '--object-path', '/org/mpris/MediaPlayer2', '--method', 'org.freedesktop.DBus.Properties.Get', 'org.mpris.MediaPlayer2.Player', prop]).catch(() => '');
+            if (plan.mpris) { await step(['gdbus', 'call', '--session', '--dest', n, '--object-path', '/org/mpris/MediaPlayer2', '--method', `org.mpris.MediaPlayer2.Player.${plan.mpris}`]); }
+            const status = (await get('PlaybackStatus')).match(/'(\w+)'/)?.[1] ?? '?';
+            const meta = await get('Metadata');
+            const title = meta.match(/'xesam:title': <'([^']*)'>/)?.[1], artist = meta.match(/'xesam:artist': <\['([^']*)'/)?.[1];
+            out.push(`${n.replace('org.mpris.MediaPlayer2.', '')}: ${status}${title ? ` — ${title}${artist ? ` by ${artist}` : ''}` : ''}`);
+            if (plan.mpris) break; // one player is enough for play/pause/next
+          }
+          return out.join('\n');
+        }
+        if (plan.device) {
+          const d = findDevice(await step(['bluetoothctl', 'devices']), plan.device);
+          if (!d) throw new Error(`No paired Bluetooth device matches "${plan.device}". Pair it in Settings first.`);
+          return `${plan.verb === 'connect' ? 'Connected' : 'Disconnected'} ${d.name}: ${(await step(['bluetoothctl', plan.verb, d.mac])).split('\n').pop()}`;
+        }
+        const outs = [];
+        for (const st of plan.steps) outs.push(await step(st));
+        const last = outs.at(-1) ?? '';
+        if (action.startsWith('volume') || action === 'mute' || action === 'unmute') return `Volume: ${volumeWords(last)}`;
+        if (action.startsWith('mic')) return `Microphone: ${volumeWords(last)}`;
+        if (action === 'battery') return `Battery: ${batteryWords(last)}`;
+        if (plan.brightness) return `Brightness: ${Math.round((Number(last) / (maxBrightness || 1)) * 100)}%`;
+        if (action === 'status') return [`Volume: ${volumeWords(outs[0])}`, `Wi-Fi radio: ${outs[1]}`, `Connected: ${connectionsWords(outs[2])}`, `Bluetooth: ${bluetoothWords(outs[3])}`].join('\n');
+        if (action === 'bluetooth_status') return `Bluetooth: ${bluetoothWords(outs[0], outs[1])}`;
+        return plan.all ? outs.filter(Boolean).join('\n') : `Done: ${plan.what}.${last ? `\n${last}` : ''}`;
+      },
+    }] : []),
     {
       name: 'recall',
       description: `Search everything said in past conversations with ${userName} on this computer (older than what you can see now, including turns folded into a summary). Use it when they refer to something from before ("what did we decide about…", "the thing I told you last week", "that error from yesterday") and it isn't in your context or remembered facts. Give the distinctive words to look for. Returns dated snippets, best first.`,

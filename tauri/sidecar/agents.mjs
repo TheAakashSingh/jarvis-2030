@@ -4,6 +4,9 @@
 // Pure helpers first (tested in test/agents.test.mjs), then the manager and the chat's tools.
 import fs from 'node:fs';
 import os from 'node:os';
+
+// Nice value for background agents (0 normal, 19 lowest): well below the apps in front of the user.
+export const BACKGROUND_NICE = 10;
 import path from 'node:path';
 import { z } from 'zod';
 import { askedLine, exactWords, userWordsBlock, withWords } from './quote.mjs';
@@ -383,6 +386,8 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   function spawn(a, startMsg) {
     const child = fork(runner, [], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'], serialization: 'advanced', env: { ...process.env, JARVIS_AGENT: a.id } });
     const p = { child, beat: now(), event: now(), end: null, stopping: null, kill: null };
+    // Background work yields to what the user is doing: a lower CPU priority (and every command it starts inherits it).
+    try { if (child.pid) os.setPriority(child.pid, BACKGROUND_NICE); } catch { /* not allowed here: runs at normal priority */ }
     procs.set(a.id, p);
     for (const s of [child.stdout, child.stderr]) s?.on('data', (d) => process.stderr.write(`[agent ${a.id}] ${d}`));
     child.on('message', (m) => onMessage(a, p, m));
