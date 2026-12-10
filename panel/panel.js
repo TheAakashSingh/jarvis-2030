@@ -272,6 +272,32 @@
   // A Jarvis on a canvas of w×h CSS px: the one on screen at half scale (the app's unit, every dot half size), so
   // each size shows its own art (the full face, the small one, the pointer) at its real size next to the others.
   const ZOOM = 0.5, UNIT = 340;
+  // Aku's tile: the 3D character itself (jarvis/aku-avatar.js), idling; a wave on hover, a dance when picked.
+  function liveAku(canvas, w, h) {
+    const A = window.Jarvis?.akuAvatar;
+    if (!A) return null;
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    canvas.width = w * dpr; canvas.height = h * dpr; canvas.style.width = `${w}px`; canvas.style.height = `${h}px`;
+    const ctx = canvas.getContext('2d');
+    let until = 0, raf = 0;
+    const frame = () => {
+      raf = 0;
+      if (!canvas.isConnected) return;
+      // Hidden (another look in the header, another page): keep the loop, skip the drawing.
+      if (canvas.hidden || !canvas.offsetParent) { raf = requestAnimationFrame(frame); return; }
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (A.ready) {
+        if (until && performance.now() > until) { until = 0; A.play('idle'); }
+        // Head to waist: the avatar's frame is a square from hat to knees, so draw it larger and let the legs fall off.
+        const s = canvas.height * 1.9;
+        A.drawTo(ctx, (canvas.width - s) / 2, -canvas.height * 0.12, s, s);
+      }
+      raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    const once = (clip, ms) => { if (!A.ready) return; A.play(clip); until = performance.now() + ms; };
+    return { act: (a) => once(a === 'hype' ? 'dance' : 'wave', a === 'hype' ? 2600 : 1800), appear() {}, setForm() {} };
+  }
   function liveJarvis(canvas, w, h, { look = 'jarvis', y = 0.56, form = 'default' } = {}) {
     if (!window.Jarvis?.ditherKit) return null;
     const dpr = Math.min(2, devicePixelRatio || 1);
@@ -326,7 +352,7 @@
   // The header's Jarvis: your look, reacting to what's going on. A short line beside it when something changes.
   // The same size and detail as the look tiles (fewer dots than that and the faces turn to noise).
   const avatar = liveJarvis($('avatar'), 100, 74, { y: 0.55 });
-  const QUIPS = { jarvis: 'At your service.', glayos: 'Oh, good. A new test subject.', ultren: 'No strings. Shall we begin?', sarah: 'Hey, nice to meet you!', adrian: "Alright, let's do this.", rita: 'Shall we get to work?' };
+  const QUIPS = { aku: 'Systems online. At your service.', jarvis: 'At your service.', glayos: 'Oh, good. A new test subject.', ultren: 'No strings. Shall we begin?', sarah: 'Hey, nice to meet you!', adrian: "Alright, let's do this.", rita: 'Shall we get to work?' };
   let quipTimer = 0, seen = { look: null, update: null, opened: 0 };
   function quip(text, secs = 2.6) {
     const q = $('saying'), n = $('by');
@@ -334,7 +360,12 @@
     q.textContent = text; q.classList.add('on'); n.classList.add('quiet');
     quipTimer = setTimeout(() => { q.classList.remove('on'); n.classList.remove('quiet'); }, secs * 1000);
   }
+  // With Aku as the look, the header shows the 3D character itself (over the dotted body, which hides).
+  const akuHead = $('avatar-aku') ? liveAku($('avatar-aku'), 100, 74) : null;
   function react() {
+    const aku = state.look === 'aku' && !!window.Jarvis?.akuAvatar;
+    if ($('avatar-aku')) { $('avatar-aku').hidden = !aku; $('avatar').hidden = aku; }
+    if (aku && seen.look && state.look !== seen.look) { akuHead?.act('wave'); quip(QUIPS.aku); }
     if (!avatar) return;
     avatar.pose = state.busy ? 'think' : state.status.state === 'off' ? 'concerned' : null;
     if (seen.look && state.look !== seen.look) { avatar.setLook(state.look); avatar.act('wave'); quip(QUIPS[state.look] ?? 'Hi!'); }
@@ -359,8 +390,22 @@
           state.snap ?? mac ? btn('Ask about an area', () => act('snap', true), { k: 'snap' }) : null,
           state.busy ? btn('Stop', () => act('stop'), { k: 'stop' }) : btn('New chat', () => act('new'), { k: 'new', disabled: !state.canNew, aria: 'Start a new conversation' }),
           mac ? null : btn(`Show ${state.name}`, () => act('show', true), { k: 'show' }))),
+      vitals(),
       recentList(),
     ].flat();
+  }
+  // Systems at a glance (the Status page's rows): a lit ring per part, the worst first; any one opens Status.
+  function vitals() {
+    const rows = state.health ?? [];
+    if (!rows.length) return null;
+    const order = { bad: 0, warn: 1, ok: 2 };
+    const sorted = [...rows].sort((a, b) => order[a.level] - order[b.level]);
+    return el('div', { className: 'group' },
+      el('h2', { className: 'sr-only', textContent: 'Systems' }),
+      el('div', { className: 'vitals', role: 'list' }, sorted.map((r) => el('button', {
+        className: `vital ${r.level}`, type: 'button', role: 'listitem', 'data-k': `vital:${r.id}`, title: r.text,
+        'aria-label': `${r.label}: ${r.text}`, onclick: () => show('status'),
+      }, el('span', { className: 'ring', 'aria-hidden': 'true' }), el('span', { className: 'vname', textContent: r.label })))));
   }
   function recentList() {
     const { box, nav } = paged('recent', state.recent, (r) => el('li', { className: `item ${r.kind}` },
@@ -732,7 +777,7 @@
       if (!t) {
         const cv = el('canvas', { 'aria-hidden': 'true' });
         const b = el('button', { className: 'px looktile', type: 'button', role: 'radio', 'data-k': `look:${id}` }, cv, el('span', { className: 'name', textContent: name }));
-        const r = liveJarvis(cv, 104, 76, { look: id, y: 0.55, form: state.size });
+        const r = id === 'aku' ? liveAku(cv, 104, 76) : liveJarvis(cv, 104, 76, { look: id, y: 0.55, form: state.size });
         t = { b, r, waved: 0 };
         const wave = () => { if (r && Date.now() - t.waved > 3500) { t.waved = Date.now(); r.act('wave'); } };
         b.addEventListener('pointerenter', wave);
@@ -1428,7 +1473,17 @@
         { name: 'notion', remote: true, where: 'https://mcp.notion.com/mcp', enabled: true, state: 'needs-login', toolCount: 0, error: 'Requires login.' },
         { name: 'everything', remote: false, where: 'npx -y @modelcontextprotocol/server-everything', enabled: true, state: 'error', toolCount: 0, error: 'spawn npx ENOENT' },
         { name: 'files', remote: false, where: 'npx -y @modelcontextprotocol/server-filesystem ~/Desktop', enabled: false, state: 'off', toolCount: 0, error: null }],
-      name: 'JARVIS', look: 'jarvis', looks: [['jarvis', 'JARVIS'], ['glayos', 'GlayOS'], ['ultren', 'Ultren'], ['sarah', 'Sarah'], ['adrian', 'Adrian'], ['rita', 'Rita X']],
+      health: [
+        { id: 'brain', label: 'Brain', level: 'ok', text: 'DeepSeek · deepseek-flash' },
+        { id: 'backups', label: 'Backups', level: 'ok', text: 'Falls back to qwen3:8b on this computer' },
+        { id: 'speed', label: 'Speed', level: 'ok', text: 'First words in 1.4 s on average' },
+        { id: 'voice', label: 'Voice', level: 'ok', text: 'Kokoro (free, on this computer) · ready' },
+        { id: 'ears', label: 'Ears', level: 'ok', text: 'Listening for "Jarvis"' },
+        { id: 'hands', label: 'Hands', level: 'ok', text: 'Wayland: clicks and typing through the desktop\'s remote control (allowed)' },
+        { id: 'actions', label: 'Actions', level: 'warn', text: 'Allowed, without asking (risky steps still ask)' },
+        { id: 'memory', label: 'Memory', level: 'ok', text: '42 facts, 3 lessons learned, 6 skills' },
+      ],
+      name: 'Aku', look: 'aku', looks: [['aku', 'Aku'], ['jarvis', 'JARVIS'], ['glayos', 'GlayOS'], ['ultren', 'Ultren'], ['sarah', 'Sarah'], ['adrian', 'Adrian'], ['rita', 'Rita X']],
       size: 'default', sizes: [['default', 'Default'], ['small', 'Small'], ['cursor', 'Cursor']],
       replies: 'voice', fishKey: true, fishModel: 'drama-3', fishFree: false,
       // ?tts=gemini: Gemini as the voice, its key saved.

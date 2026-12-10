@@ -5,12 +5,16 @@
 <title>Jarvis</title>
 <link rel="stylesheet" href="../onboarding/onboarding.css">
 <link rel="stylesheet" href="panel.css">
+<link rel="stylesheet" href="hud.css">
 </head>
 <body>
 <div class="frame shut" id="frame">
 <header class="head">
   <!-- Jarvis itself, in its current look: it reacts to what's going on (decorative; the status line says it). -->
-  <canvas class="avatar" id="avatar" aria-hidden="true"></canvas>
+  <div class="core" aria-hidden="true">
+    <canvas class="avatar" id="avatar"></canvas>
+    <canvas class="avatar" id="avatar-aku" hidden></canvas>
+  </div>
   <div class="head-text">
     <div class="who">
       <span class="led" id="led" aria-hidden="true"></span>
@@ -66,6 +70,8 @@
 <div class="px tip" id="tip" aria-hidden="true" hidden></div>
 
 </div>
+<script>window.AKU_GLB = new URL("../jarvis/assets/aku.glb", location.href).href;</script>
+<script src="../jarvis/aku-avatar.bundle.js"></script>
 <script src="../jarvis/core.js"></script>
 <script src="../jarvis/jarvis.js"></script>
 <script src="../jarvis/people.js"></script>
