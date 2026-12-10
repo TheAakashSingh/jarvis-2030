@@ -263,7 +263,7 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Jarvis isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, rememberAllow = true, jobs = null, skills = null, trust = true }) {
+export function createTools({ allowActions, ui, ask, openUrl, phone = () => null, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Jarvis isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, rememberAllow = true, jobs = null, skills = null, trust = true }) {
   // Relative paths (and run_command) start in workdir: ~/Jarvis for the chat, its own folder for an agent.
   // fileDir: where the file tools' relative paths and run_command start instead, when set (the chat's second brain,
   // secondbrain.mjs), so `grep x _context/…` finds the same notes read_file does. Its read-only folders still hold.
@@ -1273,6 +1273,22 @@ A drawing stays until the user clears it or the window changes; your next drawin
           others.length ? `Other test suites here (which=…): ${others.join(', ')}` : '',
           s.verdict === 'passed' ? '' : `Output (end):\n${failureTail(out)}`,
         ].filter(Boolean).join('\n');
+      },
+    },
+    {
+      name: 'message_phone',
+      description: `Send ${userName} a message on their phone (Telegram), wherever they are: when something they asked you to watch for happens, when a long job finishes, when they asked to be told later, or to answer them while they're away. screenshot: true attaches a picture of the screen. Works once they've paired their phone on the Phone page. Don't use it for an ordinary reply at the computer.`,
+      parameters: z.object({ text: z.string().describe('The message, plain text'), screenshot: z.boolean().optional() }),
+      execute: async ({ text, screenshot: withShot = false }, ctx) => {
+        const p = phone();
+        if (!p?.paired) return "Their phone isn't connected yet: they can pair it on the Phone page of the panel.";
+        await p.send(text);
+        if (withShot) {
+          const r = await screenshot({ target: 'screen' }, ctx).catch((e) => ({ error: e.message }));
+          const img = r?.content?.find?.((x) => x.type === 'image');
+          if (img) await p.sendPhoto(img.data, '', img.mediaType); else return `Sent the message, but the screenshot failed: ${r?.error ?? 'no picture'}.`;
+        }
+        return withShot ? 'Sent to their phone, with a screenshot.' : 'Sent to their phone.';
       },
     },
     {

@@ -42,6 +42,8 @@ import { EMOTES, EchoFilter, ReplyStream, ThoughtFilter } from './reply.mjs';
 import { downloadModel, isReady, modelDir, sizeLabel, totalBytes } from './voicemodel.mjs';
 import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, oneYesNoAtATime, recallEmbedder, winOpen } from './tools.mjs';
 import { RECALL_INDEX, indexAll } from './semantic.mjs';
+import { createTelegram } from './telegram.mjs';
+import { createListener } from './voicenote.mjs';
 import { describeMarks } from './marks.mjs';
 import { faviconFor } from './draw.mjs';
 import { QUESTIONS, openNote, answerTurn, wantsSkip, endsChat, splitTurn, plain, stripNote, tourBeats, goalFrom, showcaseBeats } from './intro.mjs';
@@ -267,6 +269,61 @@ const TTS = {
 const FREE_KEY = 'local';
 const kokoroState = () => { const e = kokoroEngine(); return { state: e.state, loadedIn: e.loadedIn, error: e.lastError, voice: isKokoroVoice(config.kokoroVoice) ? config.kokoroVoice : KOKORO_DEFAULT_VOICE, voices: KOKORO_VOICES }; };
 kokoroEngine({ log: (kind, data) => { logLine(kind, data); if (/^kokoro_(ready|exit|failed)$/.test(kind) && panelOpen) panel(); } }); // created first with the log; the model loads on first use
+
+// ---------- the phone (telegram.mjs): Jarvis from anywhere ----------
+// A message from their paired Telegram account is a request like any other, answered in text on the phone; while
+// it runs, questions (Allow / Don't allow) go to the phone too. /status, /screen and /stop work without the model.
+let phoneSetupError = null; // the Phone page's last problem (a token Telegram refused), shown under the field
+const PHONE_NOTE = 'Sent from their phone through Telegram: they may be away from this computer. Answer in plain text and keep it short; nothing on screen reaches them unless you send it with message_phone (a screenshot, say). Risky steps still need their Allow, which reaches the phone.';
+const PHONE_HELP = 'Ask me anything, as you would at the computer: type it, send a voice note, or a photo. Also:\n/status — how every part of me is doing\n/screen — a picture of the screen\n/stop — stop what I\'m doing';
+const phoneText = (t) => String(t ?? '').replace(/\[[a-z][a-z ]{1,20}\]\s*/gi, '').trim();
+// Voice notes from the phone, heard on this computer (voicenote.mjs: Whisper, downloaded once on the first note).
+const phoneEars = createListener({ cacheDir: path.join(DATA_DIR, 'models', 'stt'), log: (k, d) => logLine(k, d) });
+const phone = createTelegram({
+  file: path.join(DATA_DIR, 'telegram.json'),
+  log: (k, d) => { logLine(k, d); if (panelOpen) panel(); },
+  onMessage: (m) => onPhone(m),
+});
+async function phoneScreen(caption = '') {
+  try {
+    const r = await tools.find((t) => t.name === 'take_screenshot').execute({ target: 'screen' }, {});
+    const img = r?.content?.find((p) => p.type === 'image');
+    if (!img) throw new Error('no picture came back');
+    await phone.sendPhoto(img.data, caption, img.mediaType);
+  } catch (e) { await phone.send(`I couldn't take a screenshot: ${e.message}`); }
+}
+async function onPhone({ text, photo, voice }) {
+  const t = String(text ?? '').trim();
+  if (/^\/stop\b/i.test(t)) { interruptQuietly('phone'); return phone.send(busy ? 'Stopping.' : 'Nothing was running.'); }
+  if (/^\/status\b/i.test(t)) return phone.send(healthState().map((r) => `${r.level === 'ok' ? '🟢' : r.level === 'warn' ? '🟡' : '🔴'} ${r.label}: ${r.text}`).join('\n'));
+  if (/^\/screen\b/i.test(t)) return phoneScreen();
+  if (/^\/(help|start)\b/i.test(t)) return phone.send(PHONE_HELP);
+  let said = t;
+  if (voice) {
+    phone.typing();
+    try { said = [t, await phoneEars.hear(voice)].filter(Boolean).join('\n'); }
+    catch (e) { fs.unlink(voice).catch(() => {}); return phone.send(`I couldn't hear that voice note (${e.message}). Type it, please.`); }
+    fs.unlink(voice).catch(() => {});
+    if (!said) return phone.send("I couldn't make out any words in that voice note.");
+    await phone.send(`🎙 "${said}"`);
+  }
+  if (!said && !photo) return;
+  const image = photo ? await imageBlock(photo, 'image/jpeg').catch(() => null) : null;
+  if (photo) fs.unlink(photo).catch(() => {});
+  logLine('phone_request', { chars: said.length, image: !!image, voice: !!voice });
+  phone.typing();
+  queued++;
+  running = running.then(async () => {
+    remoteTurn = true;
+    lastReply = ''; lastFailed = false;
+    const keepTyping = setInterval(() => phone.typing(), 4500);
+    try { await prompt(said || 'What do you make of this picture?', image); } finally { clearInterval(keepTyping); remoteTurn = false; }
+    await phone.send(phoneText(lastReply) || "I couldn't answer that. Try /status to see what's wrong.");
+  }).catch((e) => { console.error('phone prompt', e); phone.send(`That failed: ${String(e?.message ?? e).slice(0, 200)}`).catch(() => {}); })
+    .finally(() => { if (--queued === 0) maybeCompact(); });
+}
+phone.load().then(() => { if (config.phoneOn !== false && phone.state.set) phone.start(); }).catch(() => {});
+
 const tts = () => TTS[config.tts] ?? TTS.fish;
 // Which have a key to speak with: 'own' (saved for the voice) or false.
 // Model page, when no key was saved just for the voice) or false. For the one in use, speech.on says.
@@ -699,7 +756,7 @@ let turnVoice = null;
 const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn, liveWatch } = createTools({
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
   firedReminders: () => firedReminders,
-  allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ask, openUrl, userName,
+  allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ask, openUrl, userName, phone: () => phone,
   ui: (m) => ui(m),
   speak: (line) => { if (!turnVoice) return false; turnVoice.say(line); return true; },
   onHandoff: (task) => { activity.handoff(task); panel(); },
@@ -1458,7 +1515,7 @@ async function pruneUsage() {
     await fs.rename(tmp, USAGE_FILE);
   } catch {}
 }
-let lastReply = '', lastFailed = false;
+let lastReply = '', lastFailed = false, remoteTurn = false; // remoteTurn: answering a message from their phone
 // The agent for the next request, made or rebuilt if needed: null when ready, else what to tell the user.
 async function readyAgent() {
   await resumed;
@@ -1599,7 +1656,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       const meetings = await todayMeetingsText({ getToken: googleAccessToken }).catch(() => null);
       if (meetings) brief.note += ` Today on their Google calendar (say the meetings with their times, and offer to join the next one):\n${meetings}`;
     }
-    const onScreen = [takeQuizNote(), ink.listNote()].filter(Boolean).join(' '); // a quiz's score, lists changed on their cards
+    const onScreen = [takeQuizNote(), ink.listNote(), remoteTurn ? PHONE_NOTE : ''].filter(Boolean).join(' '); // a quiz's score, lists changed on their cards
     // They spoke first: untold news rides along with their message, so it's never announced separately afterwards.
     const along = desk.along(text, { intro: !!intro, news: !!news, agentish });
     const stamped = `[${stampNow()}] ${text}${onScreen ? `\n(${onScreen})` : ''}${along}`;
@@ -1608,7 +1665,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const asked = handoff ? `${toAgent}\n${handoffNote({ userName, assistant: lookName(), reason: handoff.reason, from: handoff.from, kind: handoff.kind, words: turnWords, untilText: handoff.untilText, because: handoff.because })}` : toAgent;
     const sent = brief ? `${asked}\n(${brief.note})` : asked;
     // An area snap rides along as an image in the same message.
-    const content = image ? [{ type: 'text', text: `${sent}\n(Attached: the area of the screen I ${note ? 'marked' : 'selected'}.${note ? ` ${note}` : ''})` }, image] : sent;
+    const content = image ? [{ type: 'text', text: remoteTurn ? `${sent}\n(Attached: a photo they sent from their phone.)` : `${sent}\n(Attached: the area of the screen I ${note ? 'marked' : 'selected'}.${note ? ` ${note}` : ''})` }, image] : sent;
     lastReply = ''; lastFailed = false; lastInput = null;
     let fresh = false; // the reply that matters is the last turn's text (after any tool calls)
     let writing = null; // the beat timer while a tool call is being written
@@ -1772,6 +1829,8 @@ let askSeq = 0;
 const pending = new Map();
 let askQueued = null;
 function ask(opts, signal) {
+  // Answering a message from their phone: the question goes to the phone (buttons, or their next message).
+  if (remoteTurn && phone.paired) return opts.choices ? phone.choose(opts.placeholder, opts.choices, signal) : phone.askText(opts.placeholder, signal);
   askQueued ??= oneYesNoAtATime(showAsk);
   return askQueued(opts, signal);
 }
@@ -2460,6 +2519,9 @@ function healthState() {
         ? (WL_ALLOWED() ? 'Wayland: clicks and typing through the desktop\'s remote control (allowed)' : 'Wayland: the first click or typing asks you once to allow remote control')
         : `Ready${LINUX ? ` (${SESSION || 'x11'})` : ''}` },
     { id: 'actions', label: 'Actions', level: config.allowActions ? 'ok' : 'warn', text: config.allowActions ? `Allowed${config.skipAllow ? ', without asking (risky steps still ask)' : ', asking first'}` : 'Off: I can only look and talk' },
+    { id: 'phone', label: 'Phone', level: !phone.state.set || config.phoneOn === false ? 'warn' : phone.state.status === 'failed' ? 'bad' : phone.state.owner ? 'ok' : 'warn',
+      text: !phone.state.set ? 'Not connected: set it up on the Phone page' : config.phoneOn === false ? 'Off' : phone.state.status === 'failed' ? phone.state.error
+        : phone.state.owner ? `Telegram @${phone.state.bot} · paired with ${phone.state.owner}${phone.state.status === 'retrying' ? ' · offline, retrying' : ''}` : `Waiting: send ${phone.state.code} to @${phone.state.bot}` },
     { id: 'memory', label: 'Memory', level: 'ok', text: `${facts.length} facts, ${lessons} lesson${lessons === 1 ? '' : 's'} learned, ${listSkills().length} skills` },
   ];
 }
@@ -2468,6 +2530,7 @@ function panelState() {
   const doing = activity.doing();
   return {
     health: healthState(),
+    phone: { ...phone.state, on: config.phoneOn !== false, setupError: phoneSetupError },
     version: VERSION, whatsNewFrom: config.whatsNewFrom ?? null, os: MAC ? 'mac' : process.platform === 'win32' ? 'win' : LINUX ? 'linux' : 'other', snap: SNAP_OK,
     // Wayland: shortcuts are commands bound in the desktop's settings (bind), and there's no Cursor size.
     wayland: WAYLAND, bind: HOTKEYS_OK ? null : BIND,
@@ -3165,6 +3228,22 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'panel_open') { panelOpen = true; panelAt = Date.now(); logLine('panel_open', {}); send({ type: 'login_item' }); if (VOICE_OK) send({ type: 'voice_mics' }); Promise.all([refreshAuth(), signedIn.get('local') && syncLocal(), tts().local && speech.checkLocal(), refreshMeetings()]).catch(() => {}).finally(() => { panel(); refreshCatalogs(); }); refreshCodex(); }
   else if (m.type === 'diagnostics') { shellInfo?.(m); shellInfo = null; }
   else if (m.type === 'panel_closed') { panelOpen = false; logLine('panel_closed', { why: String(m.why ?? ''), ms: Date.now() - panelAt }); }
+  else if (m.type === 'panel_phone' && typeof m.action === 'string') {
+    // The Phone page: a bot token from @BotFather, on/off, a new pairing code, or forget it all.
+    (async () => {
+      let error = null;
+      try {
+        if (m.action === 'token') { await phone.setToken(m.token); config.phoneOn = true; saveConfig(); phone.stop(); phone.start(); }
+        else if (m.action === 'on') { config.phoneOn = true; saveConfig(); phone.start(); }
+        else if (m.action === 'off') { config.phoneOn = false; saveConfig(); phone.stop(); }
+        else if (m.action === 'unpair') await phone.unpair();
+        else if (m.action === 'forget') await phone.forget();
+      } catch (e) { error = String(e?.message ?? e); }
+      logLine('phone_setup', { action: m.action, ok: !error });
+      phoneSetupError = error;
+      panel();
+    })();
+  }
   else if (m.type === 'panel_key' && typeof m.provider === 'string' && typeof m.key === 'string') {
     const id = typeof m.kind === 'string' ? m.kind : m.provider;
     const label = PROVIDER_LABELS[m.provider] ?? m.provider;
@@ -3247,6 +3326,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   agents.stopAll();
   mcp.dispose();
   kokoroEngine().shutdown();
+  phone.stop();
+  phoneEars.stop();
   closeSpare();
   Promise.race([flushWrites(), new Promise((r) => setTimeout(r, 3000))]).finally(() => process.exit(0));
 });
@@ -3277,6 +3358,8 @@ async function remindTick() {
   const firedAt = Date.now();
   firedReminders = [...firedReminders.filter((f) => firedAt - f.at < 3600_000), ...due.map((c) => ({ id: c.id, at: firedAt }))].slice(-20);
   menu(); showList({ flash: due[0].id, seconds: 6 });
+  // The phone hears it too, wherever they are.
+  if (phone.paired && config.phoneOn !== false) phone.send(due.map((c) => `⏰ ${c.text}`).join('\n')).catch(() => {});
   const list = due.map((c) => `- ${c.id}: ${c.text}${c.due ? ` (was due ${fmtWhen(c.due)})` : ''}${c.next ? ` [repeating reminder: already moved on to ${fmtWhen(c.next)}, nothing to mark done]` : c.kind === 'reminder' ? ' [plain reminder: already cleared, nothing to mark done]' : ''}${c.repeat && !c.next ? ` [repeats ${repeatLabel(c.repeat)}${c.missed ? '; the last time went by without being done' : ''}]` : ''}`).join('\n');
   if (signedIn.size && [...signedIn.values()].some(Boolean)) {
     enqueue(`(System, not ${userName}: these commitments are due now. Nudge ${userName} about them in one or two sentences, in character. Start with the [remind] tag, or [upset] if it's well overdue. If they answer "snooze", "in 10 minutes" or "move it to tomorrow", use snooze_reminder.)\n${list}`, { listenAfter: snoozeListenOn() });
@@ -3516,6 +3599,7 @@ const indexRecall = () => indexAll(path.join(DATA_DIR, 'sessions'), { embedder: 
   .then((left) => logLine('recall_indexed', { left }))
   .catch((e) => logLine('recall_index_failed', { message: String(e?.message ?? e).slice(0, 200) }));
 setTimeout(indexRecall, 3 * 60_000).unref();
+
 setInterval(indexRecall, 4 * 3600_000).unref();
 // Windows 11: the tray icon is shown next to the clock once (wintray.mjs); after that, hiding it again is up to them.
 // Explorer adds its entry a moment after the icon appears, so it's looked for a few times.

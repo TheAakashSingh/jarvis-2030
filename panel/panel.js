@@ -1256,7 +1256,39 @@
           el('small', { className: 'wrap', textContent: r.text, title: r.text }))))),
     ];
   }
-  const PANES = { home, status: statusPage, memory, abilities: abilitiesPage, model: modelPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, secondbrain: secondBrainPage, whatsnew: whatsNewPage };
+  // ---------------------------------------------------------------- Phone
+  // Jarvis from anywhere through a Telegram bot: make it with @BotFather, paste its token, send the code to it.
+  function phonePage() {
+    const p = state.phone ?? { set: false };
+    const sendPhone = (action, extra = {}) => send({ type: 'panel_phone', action, ...extra });
+    const input = el('input', { type: 'password', id: 'phone-token', autocomplete: 'off', spellcheck: false, placeholder: '123456789:AAH…', 'aria-label': 'Telegram bot token', maxLength: 100 });
+    const save = () => { const v = input.value.trim(); if (!v) return input.focus(); sendPhone('token', { token: v }); input.value = ''; };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+    const tokenRow = el('div', { className: 'keyform' }, el('span', { className: 'px field' }, input), btn(p.set ? 'Replace' : 'Connect', save, { k: 'phone:save' }));
+    const err = p.setupError ? el('p', { className: 'bad', role: 'alert', textContent: p.setupError }) : null;
+    if (!p.set) {
+      return [group('Phone', 'Talk to me from anywhere through Telegram: ask, approve risky steps, see the screen, get told when things finish.', null,
+        el('ol', { className: 'steps' },
+          el('li', { textContent: 'In Telegram, open @BotFather and send /newbot. Give it any name; it ends in "bot".' }),
+          el('li', { textContent: 'BotFather replies with a token (numbers, a colon, letters). Paste it here.' }),
+          el('li', { textContent: 'Then send the code I show you to your new bot. Only your account will be answered.' })),
+        tokenRow, err)];
+    }
+    const status = p.owner
+      ? `Paired with ${p.owner} through @${p.bot}.${p.status === 'retrying' ? ' Offline: retrying.' : p.status === 'failed' ? ` ${p.error}` : ''}`
+      : `Now send this code to @${p.bot} in Telegram: ${p.code}`;
+    return [
+      group('Phone', status, null,
+        p.owner ? null : el('p', { className: 'paircode', textContent: p.code ?? '' }),
+        toggle('Answer my phone', 'Messages to the bot reach me; risky steps ask on the phone.', p.on, () => sendPhone(p.on ? 'off' : 'on'), 'phone:on'),
+        el('div', { className: 'setting' }, el('span', {}, 'Commands', el('small', { className: 'wrap', textContent: '/status, /screen, /stop, or just ask. Photos work too.' }))),
+        el('div', { className: 'row-btns' },
+          p.owner ? link('Pair another phone', () => sendPhone('unpair'), { k: 'phone:unpair' }) : null,
+          link('Disconnect', () => sendPhone('forget'), { k: 'phone:forget', danger: true })),
+        el('details', {}, el('summary', { textContent: 'Use a different bot' }), tokenRow), err),
+    ];
+  }
+  const PANES = { home, status: statusPage, phone: phonePage, memory, abilities: abilitiesPage, model: modelPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, secondbrain: secondBrainPage, whatsnew: whatsNewPage };
   // focusKey: what to focus after (a data-k, or an element id); otherwise whatever had focus keeps it.
   function render(focusKey, animate = false) {
     if (!state) return;
@@ -1481,8 +1513,10 @@
         { id: 'ears', label: 'Ears', level: 'ok', text: 'Listening for "Jarvis"' },
         { id: 'hands', label: 'Hands', level: 'ok', text: 'Wayland: clicks and typing through the desktop\'s remote control (allowed)' },
         { id: 'actions', label: 'Actions', level: 'warn', text: 'Allowed, without asking (risky steps still ask)' },
+        { id: 'phone', label: 'Phone', level: 'ok', text: 'Telegram @my_jarvis_bot · paired with Aakash' },
         { id: 'memory', label: 'Memory', level: 'ok', text: '42 facts, 3 lessons learned, 6 skills' },
       ],
+      phone: q.has('nophone') ? { set: false } : { set: true, bot: 'my_jarvis_bot', owner: q.has('unpaired') ? null : 'Aakash', code: q.has('unpaired') ? '482913' : null, status: 'on', on: true },
       name: 'Aku', look: 'aku', looks: [['aku', 'Aku'], ['jarvis', 'JARVIS'], ['glayos', 'GlayOS'], ['ultren', 'Ultren'], ['sarah', 'Sarah'], ['adrian', 'Adrian'], ['rita', 'Rita X']],
       size: 'default', sizes: [['default', 'Default'], ['small', 'Small'], ['cursor', 'Cursor']],
       replies: 'voice', fishKey: true, fishModel: 'drama-3', fishFree: false,
