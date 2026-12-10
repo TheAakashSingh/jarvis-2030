@@ -3508,7 +3508,7 @@ sendKeys();
 send({ type: 'login_item' });
 if (MAC) send({ type: 'notch_screen' });
 // Wayland: jarvis-hands keeps the desktop's remote-control permission here once the user allows it (wl_hands.py).
-const WL_ALLOWED = () => existsSync(path.join(DATA_DIR, 'wayland-remote.token'));
+function WL_ALLOWED() { return existsSync(path.join(DATA_DIR, 'wayland-remote.token')); } // hoisted: the panel asks before start-up ends
 logLine('start', { version: VERSION, platform: process.platform, ...(LINUX ? { session: SESSION } : {}), model: config.model });
 // Recall by meaning: index past conversations a few minutes after start, then every few hours, at low priority
 // (the model's process is niced and closes itself when idle). Failing here only means recall uses words.
