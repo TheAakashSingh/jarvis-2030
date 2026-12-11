@@ -16,6 +16,7 @@ import { linuxSession, seesPointer } from './platform.mjs';
 import { DIR as DATA_DIR, addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
 import { RECALL_INDEX, createEmbedder, semanticRecall } from './semantic.mjs';
 import { describe as describeWatcher } from './watchers.mjs';
+import { createMoreTools } from './moretools.mjs';
 // One meaning model for recall, shared by every agent and the background indexing (sidekick.mjs).
 let embedderOne = null;
 export const recallEmbedder = () => (embedderOne ??= createEmbedder({ cacheDir: path.join(DATA_DIR, 'models', 'embed') }));
@@ -264,7 +265,7 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, phone = () => null, watchers = () => null, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Jarvis isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, rememberAllow = true, jobs = null, skills = null, trust = true }) {
+export function createTools({ allowActions, ui, ask, openUrl, phone = () => null, watchers = () => null, more = () => null, timeline = () => null, privacy = () => false, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Jarvis isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, rememberAllow = true, jobs = null, skills = null, trust = true }) {
   // Relative paths (and run_command) start in workdir: ~/Jarvis for the chat, its own folder for an agent.
   // fileDir: where the file tools' relative paths and run_command start instead, when set (the chat's second brain,
   // secondbrain.mjs), so `grep x _context/…` finds the same notes read_file does. Its read-only folders still hold.
@@ -388,6 +389,7 @@ export function createTools({ allowActions, ui, ask, openUrl, phone = () => null
   // target: "screen", "front" (the window you're working in), an app name ("browser", "Safari", "Figma"),
   // or "window:<id>" from list_windows. Apps that are open but hidden or minimised are brought forward.
   async function screenshot({ target = 'screen' } = {}, ctx) {
+    if (privacy()) throw new Error(`Privacy is on: I don't look at the screen until ${userName} turns it off.`);
     const file = path.join(os.tmpdir(), `sidekick-${Date.now()}.jpg`);
     // Windows without the helper (or when it fails on the whole screen): PowerShell's screenshot below.
     const viaHands = process.platform === 'darwin' || (process.platform === 'win32' && HANDS);
@@ -1088,6 +1090,7 @@ A drawing stays until the user clears it or the window changes; your next drawin
         const writePat = `write_file:${path.dirname(homeRel)}`;
         if (v.level === ASK && !(await confirm(v.reason, ctx, { pattern: writePat, risky: isAlwaysAsk(v.reason) }))) throw new Error(`${userName} said no, so I didn't write ${p}.`);
         await fs.mkdir(path.dirname(f), { recursive: true });
+        await timeline()?.beforeWrite(f).catch(() => {}); // kept, so the timeline can undo it
         await fs.writeFile(f, content);
         return `Wrote ${content.length} characters to ${f}.`;
       },
@@ -1469,6 +1472,15 @@ A drawing stays until the user clears it or the window changes; your next drawin
       execute: async () => focus.stop(),
     }] : []),
   ];
+  tools.push(...createMoreTools({
+    run, confirm, allowActions, actionsOff, userName, expand, fileDir, dataDir: DATA_DIR, embedder: recallEmbedder, more,
+    speak: (t) => speak(t),
+    callTool: async (name, args, ctx) => {
+      const t = tools.find((x) => x.name === name);
+      if (!t) throw new Error(`No tool ${name}.`);
+      return t.execute(t.parameters?.parse ? t.parameters.parse(args) : args, ctx);
+    },
+  }));
 
   // What's in front, for the live state. Quick and never fails: '' if the helper is missing, slow or denied.
   async function whereNow() {

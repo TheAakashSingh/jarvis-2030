@@ -58,3 +58,28 @@ export function createAwayLog({ max = 40, now = () => Date.now() } = {}) {
     get size() { return items.length; },
   };
 }
+
+/** Its own failures over the last days, from the daily logs: tool → { count, samples } (for the weekly self-review). */
+export async function failuresWeek(logDir, { days = 7, now = Date.now() } = {}) {
+  const byTool = new Map();
+  for (let i = 0; i < days; i++) {
+    const day = new Date(now - i * 864e5);
+    const name = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}.log`;
+    const text = await fs.readFile(path.join(logDir, name), 'utf8').catch(() => '');
+    const names = new Map();
+    for (const line of text.split('\n')) {
+      const m = /^\S+ (tool|tool_error) (\{.*\})$/.exec(line);
+      if (!m) continue;
+      let j; try { j = JSON.parse(m[2]); } catch { continue; }
+      if (m[1] === 'tool') { names.set(j.id, j.name); continue; }
+      const tool = names.get(j.id) ?? 'unknown';
+      const e = byTool.get(tool) ?? { count: 0, samples: [] };
+      e.count++;
+      const msg = String(j.result ?? '').replace(/\s+/g, ' ').slice(0, 140);
+      if (e.samples.length < 3 && !e.samples.includes(msg)) e.samples.push(msg);
+      byTool.set(tool, e);
+    }
+  }
+  return [...byTool.entries()].sort((a, b) => b[1].count - a[1].count);
+}
+export const failuresText = (list) => list.slice(0, 8).map(([t, e]) => `- ${t}: ${e.count} failure${e.count === 1 ? '' : 's'}, e.g. ${e.samples.map((s) => `"${s}"`).join('; ')}`).join('\n');

@@ -46,7 +46,13 @@ import { createTelegram } from './telegram.mjs';
 import { createListener } from './voicenote.mjs';
 import { createPresence } from './presence.mjs';
 import { createWatchers, describe as describeWatcher } from './watchers.mjs';
-import { createAwayLog, projectsDigest } from './digest.mjs';
+import { createAwayLog, failuresText, failuresWeek, projectsDigest } from './digest.mjs';
+import { createProjectWatch, createServers } from './devtools.mjs';
+import { createRoutines } from './routines.mjs';
+import { createTimeline, timelineText } from './timeline.mjs';
+import { FILE_INDEX, indexFiles } from './filefind.mjs';
+import { summarizeTests } from './devproject.mjs';
+import { run as runCmd } from './tools.mjs';
 import { describeMarks } from './marks.mjs';
 import { faviconFor } from './draw.mjs';
 import { QUESTIONS, openNote, answerTurn, wantsSkip, endsChat, splitTurn, plain, stripNote, tourBeats, goalFrom, showcaseBeats } from './intro.mjs';
@@ -278,7 +284,7 @@ kokoroEngine({ log: (kind, data) => { logLine(kind, data); if (/^kokoro_(ready|e
 // it runs, questions (Allow / Don't allow) go to the phone too. /status, /screen and /stop work without the model.
 let phoneSetupError = null; // the Phone page's last problem (a token Telegram refused), shown under the field
 const PHONE_NOTE = 'Sent from their phone through Telegram: they may be away from this computer. Answer in plain text and keep it short; nothing on screen reaches them unless you send it with message_phone (a screenshot, say). Risky steps still need their Allow, which reaches the phone.';
-const PHONE_HELP = 'Ask me anything, as you would at the computer: type it, send a voice note, or a photo. Also:\n/status — how every part of me is doing\n/screen — a picture of the screen\n/brief — your briefing now\n/watchers — what I\'m watching for\n/missions — background work in progress\n/stop — stop what I\'m doing';
+const PHONE_HELP = 'Ask me anything, as you would at the computer: type it, send a voice note, or a photo. Also:\n/status — how every part of me is doing\n/screen — a picture of the screen\n/brief — your briefing now\n/watchers — what I\'m watching for\n/missions — background work in progress\n/did — what I changed lately; /undo — undo my last file change\n/privacy on|off — stop listening and looking\n/stop — stop what I\'m doing';
 const phoneText = (t) => String(t ?? '').replace(/\[[a-z][a-z ]{1,20}\]\s*/gi, '').trim();
 // Voice notes from the phone, heard on this computer (voicenote.mjs: Whisper, downloaded once on the first note).
 const phoneEars = createListener({ cacheDir: path.join(DATA_DIR, 'models', 'stt'), log: (k, d) => logLine(k, d) });
@@ -303,6 +309,9 @@ async function onPhone({ text, photo, voice }) {
   if (/^\/(help|start)\b/i.test(t)) return phone.send(PHONE_HELP);
   if (/^\/watchers\b/i.test(t)) { const l = watchers.list(); return phone.send(l.length ? `Watching for:\n${l.map(describeWatcher).join('\n')}` : 'Not watching anything. Ask me to, e.g. "tell me when the build finishes".'); }
   if (/^\/missions\b/i.test(t)) return phone.send(agents.liveText() || 'No missions running. Give me one, e.g. "in the background, research the best laptop under 60k and report back".');
+  if (/^\/privacy\b/i.test(t)) { const on = !/\boff\b/i.test(t); setPrivacy(on); return phone.send(on ? 'Privacy on: not listening, not looking at the screen. /privacy off to undo.' : 'Privacy off: listening and screen are back.'); }
+  if (/^\/undo\b/i.test(t)) return timeline.undo().then((r) => phone.send(r));
+  if (/^\/did\b/i.test(t)) return timeline.recent(15).then((l) => phone.send(l.length ? timelineText(l) : 'Nothing recorded yet.'));
   if (/^\/brief\b/i.test(t)) return briefing(new Date().getHours() < 15 ? 'morning' : 'evening', { toPhone: true });
   let said = t;
   if (voice) {
@@ -351,6 +360,7 @@ function tell(text, mood = 'remind') {
 // Back after a while: a one-line welcome that mentions what reached the phone meanwhile (only when something did).
 function welcomeBack(ms) {
   const items = awayLog.take();
+  if (ms >= 10 * 60_000) emote('wave');
   if (ms < 10 * 60_000 || !items.length || onboarding || intro) return;
   const mins = Math.round(ms / 60_000), took = mins >= 90 ? `${Math.round(mins / 60)} hours` : `${mins} minutes`;
   if (!modelReady()) return say(`Welcome back. While you were away: ${items.map((i) => i.text).join(' ')}`, 'happy');
@@ -363,6 +373,59 @@ const watchers = createWatchers({
   onFire: (w, detail) => tell(`🔔 ${detail.charAt(0).toUpperCase()}${detail.slice(1)}.${w.message ? ` ${w.message}` : ''}`),
 });
 watchers.load().then(() => watchers.start()).catch(() => {});
+const emote = (action) => ui({ kind: 'agent', e: { type: 'emote', action } });
+
+// ---------- the coding partner (devtools.mjs): tests on every save, dev servers ----------
+const projectWatch = createProjectWatch({
+  log: (k, d) => logLine(k, d),
+  runSuite: async (e) => {
+    const [bin, ...args] = e.pick.test;
+    const r = await runCmd('nice', ['-n', '10', bin, ...args], { cwd: e.pick.dir, timeout: 10 * 60_000, env: { ...process.env, CI: '1', FORCE_COLOR: '0', NO_COLOR: '1' } });
+    return summarizeTests(`${r.stdout}\n${r.stderr}`, r.err ? (typeof r.err.code === 'number' ? r.err.code : 1) : 0);
+  },
+  onResult: (e, r, was) => {
+    logLine('project_tests', { project: e.name, verdict: r.verdict });
+    if (r.verdict === 'passed') { emote('hype'); tell(`✅ ${e.name}: the tests pass again (${r.summary}).`, 'happy'); }
+    else { emote('upset'); tell(`❌ ${e.name}: ${was === 'passed' ? 'that save broke the tests' : 'tests failing'} — ${r.failures?.slice(0, 3).join('; ') || r.summary}. Ask me to look.`); }
+  },
+});
+const devServers = createServers({ onExit: (s, code) => { emote('upset'); tell(`⚠ The ${s.name} server (${s.label}) stopped${code != null ? ` (${code})` : ''}. Last lines: ${s.lines.slice(-3).join(' | ').slice(0, 300)}`); } });
+const routines = createRoutines({ file: path.join(DATA_DIR, 'routines.json') });
+const timeline = createTimeline({ dir: DATA_DIR });
+const toolArgs = new Map();
+
+// ---------- privacy: no listening, no screen, until it's turned off ----------
+function setPrivacy(on) {
+  if (!!config.privacy === !!on) return;
+  if (on) { config.privacyVoice = config.voice; config.voice = false; if (liveWatch?.on) liveWatch.stop(); }
+  else config.voice = config.privacyVoice ?? config.voice;
+  config.privacy = !!on;
+  saveConfig(); voiceConfig(); menu(); panel();
+  logLine('privacy', { on: !!on });
+  timeline.note(on ? 'privacy on' : 'privacy off');
+}
+
+// ---------- breaks: a nudge after long stretches at the computer ----------
+let lastBreakNudge = Date.now();
+setInterval(() => {
+  if (config.breaks === false || presence.away || busy || onboarding) return;
+  const stretch = Date.now() - presence.since, gap = Date.now() - lastBreakNudge;
+  if (stretch < 150 * 60_000 || gap < 150 * 60_000) return;
+  lastBreakNudge = Date.now();
+  const h = Math.floor(stretch / 3600_000), mm = Math.round((stretch % 3600_000) / 60_000);
+  say(`You've been at it ${h} hour${h === 1 ? '' : 's'}${mm >= 10 ? ` ${mm} minutes` : ''} straight. Stand up, stretch, drink some water. I'll keep watch.`, 'remind');
+}, 5 * 60_000).unref();
+
+// ---------- files by meaning (filefind.mjs): indexed in the background, a batch at a time ----------
+async function indexMyFiles() {
+  if (config.fileIndex === false || busy) return;
+  const t0 = Date.now();
+  const r = await indexFiles({ embedder: recallEmbedder(), indexFile: FILE_INDEX(DATA_DIR), max: 600 }).catch((e) => ({ error: String(e?.message ?? e).slice(0, 160) }));
+  logLine('file_index', { ...r, ms: Date.now() - t0 });
+  if (r.left > 0) setTimeout(() => indexMyFiles().catch(() => {}), 10 * 60_000).unref();
+}
+setTimeout(() => indexMyFiles().catch(() => {}), 8 * 60_000).unref();
+setInterval(() => indexMyFiles().catch(() => {}), 6 * 3600_000).unref();
 
 // ---------- briefings: morning and evening, spoken when they're here, on the phone when away ----------
 const BRIEF_AT = { morning: '08:30', evening: '19:30' };
@@ -374,9 +437,11 @@ async function briefing(kind, { toPhone = false } = {}) {
   const projects = await projectsDigest().catch(() => "Couldn't read the projects.");
   const watching = watchers.list().map(describeWatcher).join('\n');
   const missions = agents.liveText();
+  // Sunday evenings: its own week in review, so it learns from what went wrong (saved as "Lesson:" facts).
+  const review = kind === 'evening' && new Date().getDay() === 0 ? failuresText(await failuresWeek(LOG_DIR).catch(() => [])) : '';
   const text = `(System, not ${userName}: it's time for their ${kind} briefing. In character, in 3 to 6 short sentences: ${kind === 'morning'
     ? `greet them for the day (${greetingByTime(Date.now(), userName)}), what's due today, and which project looks worth picking up`
-    : 'what moved today, what is still open, and what waits for tomorrow'}. Only what matters; never read lists out in full.\nProjects (git, last 24 hours):\n${projects}\nCommitments:\n${commitmentsText() || 'Nothing open.'}${missions ? `\nBackground missions:\n${missions}` : ''}${watching ? `\nWatching for:\n${watching}` : ''})`;
+    : 'what moved today, what is still open, and what waits for tomorrow'}. Only what matters; never read lists out in full.\nProjects (git, last 24 hours):\n${projects}\nCommitments:\n${commitmentsText() || 'Nothing open.'}${missions ? `\nBackground missions:\n${missions}` : ''}${watching ? `\nWatching for:\n${watching}` : ''}${review ? `\nYour own failures this week (it's Sunday: before the briefing, save a "Lesson:" fact with remember for each pattern worth avoiding, then mention in one sentence what you'll do better):\n${review}` : ''})`;
   const phoneIt = toPhone || (presence.away && phoneReady());
   logLine('briefing', { kind, phone: phoneIt });
   return phoneIt ? phoneTurn(text) : enqueue(text);
@@ -828,7 +893,8 @@ let turnVoice = null;
 const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn, liveWatch } = createTools({
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
   firedReminders: () => firedReminders,
-  allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ask, openUrl, userName, phone: () => phone, watchers: () => watchers,
+  allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ask, openUrl, userName, phone: () => phone, watchers: () => watchers, timeline: () => timeline, privacy: () => !!config.privacy,
+  more: () => ({ projectWatch, servers: devServers, routines, timeline, setPrivacy }),
   ui: (m) => ui(m),
   speak: (line) => { if (!turnVoice) return false; turnVoice.say(line); return true; },
   onHandoff: (task) => { activity.handoff(task); panel(); },
@@ -1038,6 +1104,7 @@ Duty Officer (when live state says Duty is on): proposals arrive as system turns
 Filling something in from what you know about ${userName} ("fill this in", "based on what you know about me", a form or a doc with blank lines): read_window that app once to list the blank fields by their labels (a screenshot only if it shows no words). Answer each from the memory section first, else from their second brain with read_file and search_files (its index first, then the note it points to; not run_command), never a guess. Type the exact value as you found it, never shortened or made up; when notes give different names, use the one on their business context card. Then fill them yourself, without asking about each field: a form field with fill; a line in a document like "Name:" with click_text on the label, key end, then type a space and the value; an answer that goes on the line below its question (a question, then a "-" or empty line) with click_text on the question, key down, key end, then type the value; never click_text a single character like "-" (every dash on the page matches it): click the question, then key down; if click_text can't find the words, take_screenshot once and click_at that spot instead; one field per act_in_app call, and check its result shows the value before the next (no screenshot needed, except on a page drawn without readable text like Google Docs, where one take_screenshot at the end checks them all). Never select all or delete what's already there to fill it in. At the end, ask only for the fields you couldn't find, in one short question.` : ''}
 Several things in one request ("do x, then y, then z", numbered steps): do every one, in the order given. Parallel calls are listed in the order given (calls that change things, like opening a page or app or acting in one, run in the order you list them). If a step is blocked, refused or fails, still do the ones after it that don't depend on it, then say which step didn't happen and why. With 3 or more parts, also show them with plan_steps (see its description): it only ever rides along with other tool calls, so it costs no extra time. Before your final reply, check from the tool results that each step was really done. After anything that changes something (a file written, a command run, an app acted on, code fixed), verify it the cheapest real way: read the file back, look at the window again, run the test or the command that proves it. If the check fails, fix and check again, up to 3 tries, then say plainly what still doesn't work. Never say done on a guess.
 Keeping watch: whenever they want to know when something happens or ends (a build, a download, a page, the battery, a server), set it up with watch_for instead of promising to remember; long jobs they hand you go to a background agent (send_agent), whose result reaches them on the phone if they step away. You know whether they're at the computer: messages that came from the phone say so.
+Coding partner: before they commit, review_changes; "keep testing it" or "watch my project", watch_project; "start the dev server" or "any errors in the server?", dev_server; an error pasted, on screen or in a log: explain it plainly in the project's context and offer the fix. Laptop care: "why is it slow?" or "is it hot?", system_health; "free up space", clean_up scan first, run only what they pick; updates, check_updates. A file they half-remember, find_file. "When I say X, do Y and Z", save a routine; "start work" and the like, run it. "What did you do?" or "undo that", timeline. "Privacy mode" or "stop listening", privacy.
 Developer work ("run the tests", "fix the failing tests", "debug X" in a code project): run_tests first to see what fails; read the failing test and the code it covers (read_file, search_files); find the cause before editing; fix with write_file; run_tests again; repeat until it passes or 5 rounds, then say what's left and why. Before changing code in a git repo, if it's on main/master or has someone else's uncommitted work, make a branch first (run_command: git switch -c jarvis/<short-topic>). Never commit, push, merge or delete branches without asking. A big change (many files, a new feature): offer a builder agent or Claude Code instead of doing it in this chat.
 Remembered facts that start "Lesson:" are rules you learned from your own past mistakes with ${userName}: when one fits, follow it over your first instinct.
 A cookie or consent banner, sign-up pop-up or "open in app" prompt in the way of the task: close it and carry on (for cookies pick the reject or essential-only option, else close; never accept on their behalf), and mention it in a few words. Don't stop to ask about it.
@@ -1811,6 +1878,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         noteTool(e.name);
         logLine('tool', toolLog({ turn, id: e.toolCallId, name: e.name, args: e.args }));
         toolNames.set(e.toolCallId, e.name);
+        toolArgs.set(e.toolCallId, e.args ?? {});
         if (process.env.JARVIS_USAGE) { toolT.set(e.toolCallId, Date.now()); console.error(`[tool] ${e.name} ${JSON.stringify(e.args ?? {}).slice(0, 160)}`); }
         ui({ kind: 'agent', e: { type: 'tool', id: e.toolCallId, anim: anim(e.name, e.args ?? {}) } });
         if (activity.start(e.toolCallId, e.name, e.args ?? {})) panel();
@@ -1818,6 +1886,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         if (toolNames.get(e.toolCallId) === 'send_agent') { if (e.isError) release(); else { launched = true; hold = null; hatching = false; } }
         { const n = toolNames.get(e.toolCallId); if (e.isError) learn.bad++; else if (n !== 'plan_steps' && n !== 'use_skill') learn.ok++; if (n === 'save_skill' && !e.isError) learn.saved = true; }
         activity.end(e.toolCallId, e.isError); panel();
+        timeline.tool(toolNames.get(e.toolCallId), toolArgs.get(e.toolCallId), { ok: !e.isError, via: remoteTurn ? 'phone' : 'chat' }); toolArgs.delete(e.toolCallId);
         logLine(e.isError ? 'tool_error' : 'tool_done', { turn, id: e.toolCallId, ms: e.durationMs, result: String(e.result ?? '').replace(/\s+/g, ' ').slice(0, e.isError ? 1000 : 400) });
         if (e.isError && toolNames.get(e.toolCallId) !== 'plan_steps') trail.error(typeof e.result === 'string' ? e.result : '');
         if (process.env.JARVIS_USAGE) console.error(`[tool_end] ${e.isError ? 'ERROR' : 'ok'} ${Date.now() - (toolT.get(e.toolCallId) ?? Date.now())}ms ${String(typeof e.result === 'string' ? e.result : JSON.stringify(e.result ?? '')).replace(/\s+/g, ' ').slice(0, 160)}`);
@@ -2596,7 +2665,7 @@ function healthState() {
     { id: 'phone', label: 'Phone', level: !phone.state.set || config.phoneOn === false ? 'warn' : phone.state.status === 'failed' ? 'bad' : phone.state.owner ? 'ok' : 'warn',
       text: !phone.state.set ? 'Not connected: set it up on the Phone page' : config.phoneOn === false ? 'Off' : phone.state.status === 'failed' ? phone.state.error
         : phone.state.owner ? `Telegram @${phone.state.bot} · paired with ${phone.state.owner}${phone.state.status === 'retrying' ? ' · offline, retrying' : ''}` : `Waiting: send ${phone.state.code} to @${phone.state.bot}` },
-    { id: 'watch', label: 'Watching', level: 'ok', text: `${presence.away ? 'You: away' : 'You: here'} · ${watchers.list().length ? `${watchers.list().length} watcher${watchers.list().length === 1 ? '' : 's'}` : 'no watchers'} · briefings ${config.briefings === false ? 'off' : `${config.briefAt?.morning ?? BRIEF_AT.morning} and ${config.briefAt?.evening ?? BRIEF_AT.evening}`}` },
+    { id: 'watch', label: 'Watching', level: 'ok', text: `${presence.away ? 'You: away' : 'You: here'} · ${watchers.list().length ? `${watchers.list().length} watcher${watchers.list().length === 1 ? '' : 's'}` : 'no watchers'} · briefings ${config.briefings === false ? 'off' : `${config.briefAt?.morning ?? BRIEF_AT.morning} and ${config.briefAt?.evening ?? BRIEF_AT.evening}`}${projectWatch.list().length ? ` · testing ${projectWatch.list().map((x) => x.name).join(', ')} on save` : ''}${devServers.list().length ? ` · ${devServers.list().length} dev server${devServers.list().length === 1 ? '' : 's'}` : ''}${config.privacy ? ' · PRIVACY ON' : ''}` },
     { id: 'memory', label: 'Memory', level: 'ok', text: `${facts.length} facts, ${lessons} lesson${lessons === 1 ? '' : 's'} learned, ${listSkills().length} skills` },
   ];
 }
@@ -3401,10 +3470,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   agents.stopAll();
   mcp.dispose();
   kokoroEngine().shutdown();
-  phone.stop();
-  phoneEars.stop();
-  presence.stop();
-  watchers.stop();
+  phone.stop(); phoneEars.stop(); presence.stop(); watchers.stop(); projectWatch.stop('all'); devServers.stopAll();
   closeSpare();
   Promise.race([flushWrites(), new Promise((r) => setTimeout(r, 3000))]).finally(() => process.exit(0));
 });
