@@ -169,3 +169,32 @@ skips every question. Once trust learns your patterns, the plan is to turn `skip
 - [ ] More face shapes in the model (blink, frown, brows) so anger and sadness show, not only smiles
 
 Rough total: about 4 months of focused part-time work.
+
+## Phase 6 — "Real JARVIS" (planned 2026-12-11)
+
+Done so far in this phase: Telegram phone link (text, voice notes, photos, Allow buttons, /status /screen /stop,
+reminders to the phone, message_phone), meaning search for memory, Wayland control through the portal, HUD panel.
+
+| # | Feature | What it does |
+|---|---------|--------------|
+| A1 | Watchers | "Tell me when X": builds, tests, a website, disk, battery, a process, a file. Fires on the screen or the phone. |
+| A2 | Morning / evening briefing | Projects (git, failing tests), calendar, reminders, what Jarvis did overnight; spoken, and sent to the phone. |
+| A3 | Routines | "Start work" / "wrap up": apps, project, tabs, music, layout in one go; learned from habits. |
+| B1 | Project watch | Runs the related tests on every save; says what broke and offers the fix. |
+| B2 | Review before commit | Bugs, debug leftovers, secrets in the diff; writes the commit message. |
+| B3 | Explain this error | From the screen, the clipboard or a log, in the project's context. |
+| B4 | Git and servers | "What changed since yesterday", PRs, start dev servers and watch their logs. |
+| C1 | System doctor | "Why is it slow?": CPU, RAM, disk, startup apps, runaway processes, temperatures; offers fixes. |
+| C2 | Cleanup and updates | Caches, Docker leftovers, big old files, apt updates: shows first, asks before changing. |
+| C3 | Files by meaning | "That insurance PDF from last month": a meaning index of Documents/Downloads/Desktop. |
+| C4 | Window layouts | Named layouts per task. |
+| D1 | Interruptible voice | Talk over it to stop or redirect it; it waits while you think. |
+| D2 | Mood and wellbeing | Reads stress or tiredness from words and timing; breaks, water, "3 hours straight". |
+| D3 | Aku reacts to events | Celebrates passing tests, worried at errors, sleeps when you're away, wakes when you're back. |
+| E1 | Email and calendar | Summaries, drafts, scheduling; sends only after Allow. |
+| E2 | Web errands | Prices, deliveries, forms: watched, final step confirmed. |
+| F1 | Activity timeline + undo | Everything it did, with undo for files and settings. |
+| F2 | Privacy switch | One press (or /privacy on the phone): no listening, no screen, until turned back on. |
+| G1 | Self-improvement | Weekly review of its own failures and lessons; proposes fixes to its own skills. |
+| G2 | Multi-step missions | Long goals split into steps that run in the background and report to the phone. |
+| G3 | Presence | Knows if you're at the laptop (idle, lid, phone) and routes speech or phone accordingly. |
