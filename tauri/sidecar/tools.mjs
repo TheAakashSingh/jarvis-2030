@@ -15,6 +15,7 @@ import { plain } from './intro.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
 import { DIR as DATA_DIR, addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
 import { RECALL_INDEX, createEmbedder, semanticRecall } from './semantic.mjs';
+import { describe as describeWatcher } from './watchers.mjs';
 // One meaning model for recall, shared by every agent and the background indexing (sidekick.mjs).
 let embedderOne = null;
 export const recallEmbedder = () => (embedderOne ??= createEmbedder({ cacheDir: path.join(DATA_DIR, 'models', 'embed') }));
@@ -263,7 +264,7 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, phone = () => null, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Jarvis isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, rememberAllow = true, jobs = null, skills = null, trust = true }) {
+export function createTools({ allowActions, ui, ask, openUrl, phone = () => null, watchers = () => null, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Jarvis isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, rememberAllow = true, jobs = null, skills = null, trust = true }) {
   // Relative paths (and run_command) start in workdir: ~/Jarvis for the chat, its own folder for an agent.
   // fileDir: where the file tools' relative paths and run_command start instead, when set (the chat's second brain,
   // secondbrain.mjs), so `grep x _context/…` finds the same notes read_file does. Its read-only folders still hold.
@@ -1274,6 +1275,43 @@ A drawing stays until the user clears it or the window changes; your next drawin
           s.verdict === 'passed' ? '' : `Output (end):\n${failureTail(out)}`,
         ].filter(Boolean).join('\n');
       },
+    },
+    {
+      name: 'watch_for',
+      description: `Keep an eye on something and tell ${userName} once it happens ("tell me when the build finishes", "let me know when this page says In stock", "warn me when the battery is low", "tell me when the server is up"). You're told when it fires and pass it on: out loud when they're here, on their phone when they're away. kind: process (target: its name, e.g. "cargo build" or "npm"; when: stops | starts), url (target: the address; when: changes | contains | gone, value: the text), battery (when: below | above, value: percent), disk (target: a folder, value: free GB to fall below), file (target: a path; when: changes | appears | gone), port (target: a port on this computer, e.g. 3000; when: up | down). message: what to tell them when it fires. Fires once; lasts up to a week.`,
+      parameters: z.object({
+        kind: z.enum(['process', 'url', 'battery', 'disk', 'file', 'port']), target: z.string().optional(),
+        when: z.string().optional(), value: z.union([z.string(), z.number()]).optional(), message: z.string().optional(),
+      }),
+      execute: async ({ kind, target, when, value, message }) => {
+        const w = watchers();
+        if (!w) return "Watchers aren't available here.";
+        if (kind === 'url') {
+          const v = await checkFetch(String(target ?? ''));
+          if (v.level === BLOCK) return `I won't watch that address: ${v.reason}`;
+        }
+        if (kind === 'file' || kind === 'disk') {
+          target = target ? expand(String(target)) : target;
+          if (target && checkRead(target, os.homedir()).level === BLOCK) return `I won't watch ${target}: it holds private data.`;
+        }
+        if (kind === 'port') {
+          const t = String(target ?? '').trim();
+          if (!/^(?:(?:localhost|127\.0\.0\.1):)?\d{2,5}$/.test(t)) return 'I only watch ports on this computer (a number like 3000).';
+          target = t.replace(/^localhost:/, '127.0.0.1:');
+        }
+        try {
+          const made = await w.add({ kind, target, when, value: value == null ? null : kind === 'url' ? String(value) : Number(value), message });
+          return `Watching (${made.id}): ${kind} ${target ?? ''} ${made.when}. I'll tell ${userName} when it happens.`;
+        } catch (e) { return String(e?.message ?? e); }
+      },
+    },
+    {
+      name: 'list_watchers', description: 'What you are watching for (watch_for), with ids.', parameters: z.object({}),
+      execute: async () => { const w = watchers(); const l = w ? w.list() : []; return l.length ? l.map(describeWatcher).join('\n') : 'Not watching anything.'; },
+    },
+    {
+      name: 'stop_watcher', description: 'Stop watching: an id from list_watchers, or "all".', parameters: z.object({ id: z.string() }),
+      execute: async ({ id }) => { const n = await watchers()?.remove(String(id)); return n ? `Stopped ${n} watcher${n === 1 ? '' : 's'}.` : 'No watcher with that id.'; },
     },
     {
       name: 'message_phone',

@@ -30,7 +30,7 @@ import {
   touchFacts, forDisk, forProvider, loadLatestSession, newSession, openCommitments, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
 import { LESSON_PREFIX, foldInput, foldPrompt, lessonInput, lessonPrompt, memoryFacts, oneAtATime, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript, wantsLesson } from './brain.mjs';
-import { briefNote, greetingByTime } from './brief.mjs';
+import { briefDay, briefNote, greetingByTime } from './brief.mjs';
 import { createGoogleTools, createNotesTools, todayMeetingsText } from './googletools.mjs';
 import { createNotes } from './notes.mjs';
 import { CHECK_MS, DEFAULT_DISTRACTIONS, check as focusCheck, parseDistractions, startBlock } from './focus.mjs';
@@ -44,6 +44,9 @@ import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, oneYes
 import { RECALL_INDEX, indexAll } from './semantic.mjs';
 import { createTelegram } from './telegram.mjs';
 import { createListener } from './voicenote.mjs';
+import { createPresence } from './presence.mjs';
+import { createWatchers, describe as describeWatcher } from './watchers.mjs';
+import { createAwayLog, projectsDigest } from './digest.mjs';
 import { describeMarks } from './marks.mjs';
 import { faviconFor } from './draw.mjs';
 import { QUESTIONS, openNote, answerTurn, wantsSkip, endsChat, splitTurn, plain, stripNote, tourBeats, goalFrom, showcaseBeats } from './intro.mjs';
@@ -275,7 +278,7 @@ kokoroEngine({ log: (kind, data) => { logLine(kind, data); if (/^kokoro_(ready|e
 // it runs, questions (Allow / Don't allow) go to the phone too. /status, /screen and /stop work without the model.
 let phoneSetupError = null; // the Phone page's last problem (a token Telegram refused), shown under the field
 const PHONE_NOTE = 'Sent from their phone through Telegram: they may be away from this computer. Answer in plain text and keep it short; nothing on screen reaches them unless you send it with message_phone (a screenshot, say). Risky steps still need their Allow, which reaches the phone.';
-const PHONE_HELP = 'Ask me anything, as you would at the computer: type it, send a voice note, or a photo. Also:\n/status — how every part of me is doing\n/screen — a picture of the screen\n/stop — stop what I\'m doing';
+const PHONE_HELP = 'Ask me anything, as you would at the computer: type it, send a voice note, or a photo. Also:\n/status — how every part of me is doing\n/screen — a picture of the screen\n/brief — your briefing now\n/watchers — what I\'m watching for\n/missions — background work in progress\n/stop — stop what I\'m doing';
 const phoneText = (t) => String(t ?? '').replace(/\[[a-z][a-z ]{1,20}\]\s*/gi, '').trim();
 // Voice notes from the phone, heard on this computer (voicenote.mjs: Whisper, downloaded once on the first note).
 const phoneEars = createListener({ cacheDir: path.join(DATA_DIR, 'models', 'stt'), log: (k, d) => logLine(k, d) });
@@ -298,6 +301,9 @@ async function onPhone({ text, photo, voice }) {
   if (/^\/status\b/i.test(t)) return phone.send(healthState().map((r) => `${r.level === 'ok' ? '🟢' : r.level === 'warn' ? '🟡' : '🔴'} ${r.label}: ${r.text}`).join('\n'));
   if (/^\/screen\b/i.test(t)) return phoneScreen();
   if (/^\/(help|start)\b/i.test(t)) return phone.send(PHONE_HELP);
+  if (/^\/watchers\b/i.test(t)) { const l = watchers.list(); return phone.send(l.length ? `Watching for:\n${l.map(describeWatcher).join('\n')}` : 'Not watching anything. Ask me to, e.g. "tell me when the build finishes".'); }
+  if (/^\/missions\b/i.test(t)) return phone.send(agents.liveText() || 'No missions running. Give me one, e.g. "in the background, research the best laptop under 60k and report back".');
+  if (/^\/brief\b/i.test(t)) return briefing(new Date().getHours() < 15 ? 'morning' : 'evening', { toPhone: true });
   let said = t;
   if (voice) {
     phone.typing();
@@ -311,18 +317,84 @@ async function onPhone({ text, photo, voice }) {
   const image = photo ? await imageBlock(photo, 'image/jpeg').catch(() => null) : null;
   if (photo) fs.unlink(photo).catch(() => {});
   logLine('phone_request', { chars: said.length, image: !!image, voice: !!voice });
+  return phoneTurn(said || 'What do you make of this picture?', image);
+}
+// A turn whose reply goes to the phone: their message from it, or (while they're away) news, a briefing, a nudge.
+function phoneTurn(text, image = null, news = null) {
   phone.typing();
   queued++;
   running = running.then(async () => {
     remoteTurn = true;
     lastReply = ''; lastFailed = false;
     const keepTyping = setInterval(() => phone.typing(), 4500);
-    try { await prompt(said || 'What do you make of this picture?', image); } finally { clearInterval(keepTyping); remoteTurn = false; }
-    await phone.send(phoneText(lastReply) || "I couldn't answer that. Try /status to see what's wrong.");
+    try { await prompt(text, image, '', false, news); } finally { clearInterval(keepTyping); remoteTurn = false; }
+    const out = phoneText(lastReply);
+    if (out) await phone.send(out); else if (!news && !String(text).startsWith('(')) await phone.send("I couldn't answer that. Try /status to see what's wrong.");
   }).catch((e) => { console.error('phone prompt', e); phone.send(`That failed: ${String(e?.message ?? e).slice(0, 200)}`).catch(() => {}); })
     .finally(() => { if (--queued === 0) maybeCompact(); });
+  return running;
 }
 phone.load().then(() => { if (config.phoneOn !== false && phone.state.set) phone.start(); }).catch(() => {});
+
+// ---------- here or away (presence.mjs), and telling them things unasked ----------
+const phoneReady = () => phone.paired && config.phoneOn !== false;
+const modelReady = () => signedIn.size > 0 && [...signedIn.values()].some(Boolean);
+const awayLog = createAwayLog();
+const presence = createPresence({ log: (k, d) => logLine(k, d), onBack: (ms) => welcomeBack(ms) });
+presence.start();
+/** Something to tell them unasked: out loud when they're here, on the phone when they're away (kept for the welcome back). */
+function tell(text, mood = 'remind') {
+  if (presence.away && phoneReady()) { awayLog.add(text); phone.send(text).catch(() => {}); return 'phone'; }
+  say(text, mood);
+  return 'screen';
+}
+// Back after a while: a one-line welcome that mentions what reached the phone meanwhile (only when something did).
+function welcomeBack(ms) {
+  const items = awayLog.take();
+  if (ms < 10 * 60_000 || !items.length || onboarding || intro) return;
+  const mins = Math.round(ms / 60_000), took = mins >= 90 ? `${Math.round(mins / 60)} hours` : `${mins} minutes`;
+  if (!modelReady()) return say(`Welcome back. While you were away: ${items.map((i) => i.text).join(' ')}`, 'happy');
+  enqueue(`(System, not ${userName}: they're back at the computer after ${took}. While they were away you sent these to their phone:\n${items.map((i) => `- ${i.text}`).join('\n')}\nWelcome them back in one short sentence, in character, and mention only what still needs them.)`);
+}
+
+// ---------- watchers (watchers.mjs): "tell me when …" ----------
+const watchers = createWatchers({
+  file: path.join(DATA_DIR, 'watchers.json'), log: (k, d) => logLine(k, d),
+  onFire: (w, detail) => tell(`🔔 ${detail.charAt(0).toUpperCase()}${detail.slice(1)}.${w.message ? ` ${w.message}` : ''}`),
+});
+watchers.load().then(() => watchers.start()).catch(() => {});
+
+// ---------- briefings: morning and evening, spoken when they're here, on the phone when away ----------
+const BRIEF_AT = { morning: '08:30', evening: '19:30' };
+async function briefing(kind, { toPhone = false } = {}) {
+  const day = briefDay();
+  config.briefsDone = { ...(config.briefsDone ?? {}), [kind]: day };
+  if (kind === 'morning') config.briefDay = day; // the first-words-of-the-day briefing (brief.mjs) is this one
+  saveConfig();
+  const projects = await projectsDigest().catch(() => "Couldn't read the projects.");
+  const watching = watchers.list().map(describeWatcher).join('\n');
+  const missions = agents.liveText();
+  const text = `(System, not ${userName}: it's time for their ${kind} briefing. In character, in 3 to 6 short sentences: ${kind === 'morning'
+    ? `greet them for the day (${greetingByTime(Date.now(), userName)}), what's due today, and which project looks worth picking up`
+    : 'what moved today, what is still open, and what waits for tomorrow'}. Only what matters; never read lists out in full.\nProjects (git, last 24 hours):\n${projects}\nCommitments:\n${commitmentsText() || 'Nothing open.'}${missions ? `\nBackground missions:\n${missions}` : ''}${watching ? `\nWatching for:\n${watching}` : ''})`;
+  const phoneIt = toPhone || (presence.away && phoneReady());
+  logLine('briefing', { kind, phone: phoneIt });
+  return phoneIt ? phoneTurn(text) : enqueue(text);
+}
+function briefTick() {
+  if (config.briefings === false || !modelReady() || onboarding || intro || !config.onboarded) return;
+  if (presence.away && !phoneReady()) return; // nobody to tell yet: it waits until they're back
+  const now = new Date(), day = briefDay(), mins = now.getHours() * 60 + now.getMinutes();
+  for (const kind of ['morning', 'evening']) {
+    const [h, m] = String(config.briefAt?.[kind] ?? BRIEF_AT[kind]).split(':').map(Number);
+    const stale = kind === 'morning' ? now.getHours() >= 13 : now.getHours() >= 23;
+    if (config.briefsDone?.[kind] === day || mins < h * 60 + m || stale) continue;
+    if (kind === 'morning' && config.briefDay === day) { config.briefsDone = { ...(config.briefsDone ?? {}), morning: day }; saveConfig(); continue; }
+    briefing(kind).catch((e) => logLine('briefing_failed', { message: String(e?.message ?? e).slice(0, 160) }));
+    return;
+  }
+}
+setInterval(briefTick, 60_000).unref();
 
 const tts = () => TTS[config.tts] ?? TTS.fish;
 // Which have a key to speak with: 'own' (saved for the voice) or false.
@@ -756,7 +828,7 @@ let turnVoice = null;
 const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn, liveWatch } = createTools({
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
   firedReminders: () => firedReminders,
-  allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ask, openUrl, userName, phone: () => phone,
+  allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ask, openUrl, userName, phone: () => phone, watchers: () => watchers,
   ui: (m) => ui(m),
   speak: (line) => { if (!turnVoice) return false; turnVoice.say(line); return true; },
   onHandoff: (task) => { activity.handoff(task); panel(); },
@@ -965,6 +1037,7 @@ Build–test–fix like a human on this desktop: when ${userName} wants somethin
 Duty Officer (when live state says Duty is on): proposals arrive as system turns after ${userName} Allowed them — do that approved brief; do not start a new Duty task without Allow. Trusted safe tool steps may skip Allow after enough Approvals; anything that deletes, pays, sends, signs out or force-pushes always asks. After a Duty run that taught a repeatable how-to, save_skill when Learn Skills is on.
 Filling something in from what you know about ${userName} ("fill this in", "based on what you know about me", a form or a doc with blank lines): read_window that app once to list the blank fields by their labels (a screenshot only if it shows no words). Answer each from the memory section first, else from their second brain with read_file and search_files (its index first, then the note it points to; not run_command), never a guess. Type the exact value as you found it, never shortened or made up; when notes give different names, use the one on their business context card. Then fill them yourself, without asking about each field: a form field with fill; a line in a document like "Name:" with click_text on the label, key end, then type a space and the value; an answer that goes on the line below its question (a question, then a "-" or empty line) with click_text on the question, key down, key end, then type the value; never click_text a single character like "-" (every dash on the page matches it): click the question, then key down; if click_text can't find the words, take_screenshot once and click_at that spot instead; one field per act_in_app call, and check its result shows the value before the next (no screenshot needed, except on a page drawn without readable text like Google Docs, where one take_screenshot at the end checks them all). Never select all or delete what's already there to fill it in. At the end, ask only for the fields you couldn't find, in one short question.` : ''}
 Several things in one request ("do x, then y, then z", numbered steps): do every one, in the order given. Parallel calls are listed in the order given (calls that change things, like opening a page or app or acting in one, run in the order you list them). If a step is blocked, refused or fails, still do the ones after it that don't depend on it, then say which step didn't happen and why. With 3 or more parts, also show them with plan_steps (see its description): it only ever rides along with other tool calls, so it costs no extra time. Before your final reply, check from the tool results that each step was really done. After anything that changes something (a file written, a command run, an app acted on, code fixed), verify it the cheapest real way: read the file back, look at the window again, run the test or the command that proves it. If the check fails, fix and check again, up to 3 tries, then say plainly what still doesn't work. Never say done on a guess.
+Keeping watch: whenever they want to know when something happens or ends (a build, a download, a page, the battery, a server), set it up with watch_for instead of promising to remember; long jobs they hand you go to a background agent (send_agent), whose result reaches them on the phone if they step away. You know whether they're at the computer: messages that came from the phone say so.
 Developer work ("run the tests", "fix the failing tests", "debug X" in a code project): run_tests first to see what fails; read the failing test and the code it covers (read_file, search_files); find the cause before editing; fix with write_file; run_tests again; repeat until it passes or 5 rounds, then say what's left and why. Before changing code in a git repo, if it's on main/master or has someone else's uncommitted work, make a branch first (run_command: git switch -c jarvis/<short-topic>). Never commit, push, merge or delete branches without asking. A big change (many files, a new feature): offer a builder agent or Claude Code instead of doing it in this chat.
 Remembered facts that start "Lesson:" are rules you learned from your own past mistakes with ${userName}: when one fits, follow it over your first instinct.
 A cookie or consent banner, sign-up pop-up or "open in app" prompt in the way of the task: close it and carry on (for cookies pick the reject or essential-only option, else close; never accept on their behalf), and mention it in a few words. Don't stop to ask about it.
@@ -1576,7 +1649,8 @@ let voiceBusy = false, saidPending = false, saidCap = null;
 const desk = newsDesk({
   gates: () => ({ busy, queued, barOpen: !!barAsk, voice: voiceBusy, saidPending, autoListen: !!autoTurn, asking: pending.size > 0, onboarding, intro: !!intro, loggingIn: !!loggingIn }),
   news: () => agents.news(), markTold: (ids) => agents.markTold(ids), userName,
-  enqueue: (text, ids) => enqueue(text, { news: ids }), say: (text, mood) => say(text, mood),
+  // Away with the phone paired: the news (a mission done, an agent waiting for a yes) is a conversation on the phone.
+  enqueue: (text, ids) => (presence.away && phoneReady() ? phoneTurn(text, null, ids) : enqueue(text, { news: ids })), say: (text, mood) => say(text, mood),
   signedIn: () => signedIn.size > 0 && [...signedIn.values()].some(Boolean),
 });
 const stir = desk.stir;
@@ -2522,6 +2596,7 @@ function healthState() {
     { id: 'phone', label: 'Phone', level: !phone.state.set || config.phoneOn === false ? 'warn' : phone.state.status === 'failed' ? 'bad' : phone.state.owner ? 'ok' : 'warn',
       text: !phone.state.set ? 'Not connected: set it up on the Phone page' : config.phoneOn === false ? 'Off' : phone.state.status === 'failed' ? phone.state.error
         : phone.state.owner ? `Telegram @${phone.state.bot} · paired with ${phone.state.owner}${phone.state.status === 'retrying' ? ' · offline, retrying' : ''}` : `Waiting: send ${phone.state.code} to @${phone.state.bot}` },
+    { id: 'watch', label: 'Watching', level: 'ok', text: `${presence.away ? 'You: away' : 'You: here'} · ${watchers.list().length ? `${watchers.list().length} watcher${watchers.list().length === 1 ? '' : 's'}` : 'no watchers'} · briefings ${config.briefings === false ? 'off' : `${config.briefAt?.morning ?? BRIEF_AT.morning} and ${config.briefAt?.evening ?? BRIEF_AT.evening}`}` },
     { id: 'memory', label: 'Memory', level: 'ok', text: `${facts.length} facts, ${lessons} lesson${lessons === 1 ? '' : 's'} learned, ${listSkills().length} skills` },
   ];
 }
@@ -3328,6 +3403,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   kokoroEngine().shutdown();
   phone.stop();
   phoneEars.stop();
+  presence.stop();
+  watchers.stop();
   closeSpare();
   Promise.race([flushWrites(), new Promise((r) => setTimeout(r, 3000))]).finally(() => process.exit(0));
 });
