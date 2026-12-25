@@ -12,6 +12,8 @@ publish = false
 parakeet-rs = "=0.4.3"
 serde_json = "=1.0.154"
 hound = "=3.5.1"
+# Noise removal on the microphone (RNNoise, in Rust, with its small built-in model).
+nnnoiseless = { version = "=0.5.2", default-features = false }
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 cpal = "=0.18.2"

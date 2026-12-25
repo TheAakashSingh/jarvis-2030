@@ -2028,6 +2028,8 @@ fn main() {
         .run(|_, e| {
             if matches!(e, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
                 sidecar::QUITTING.store(true, Ordering::SeqCst);
+                #[cfg(target_os = "linux")]
+                linux::quit_cast();
             }
         });
 }

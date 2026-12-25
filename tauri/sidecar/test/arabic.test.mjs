@@ -24,9 +24,9 @@ assert.match(read('onboarding/onboarding.css'), /--mono:\s*"Martian Mono",\s*"Ja
 // Where the overlay draws or lays out text, Arabic gets the font: canvas stacks and the card / capsule / ask bar rules.
 const js = (f) => read(`jarvis/${f}`);
 for (const f of ['glass.js', 'ink.js', 'agent.js', 'agent-panel.js', 'agent-home.js', 'ask-bar.js', 'notch.js']) {
-  assert.match(js(f), /"Martian Mono", "Jarvis Arabic"/, `${f}: Arabic letters after Martian Mono`);
+  assert.match(js(f), f === 'agent.js' ? /G\.SANS/ : /"Jarvis Arabic"/, `${f}: Arabic letters have their face`);
 }
-assert.match(js('core.js'), /R\.rtlFont = \(s, font\) => \(R\.rtl\(s\) \? String\(font\)\.replace\('"Martian Mono"', '"Jarvis Arabic RTL", "Martian Mono"'\)/, 'right-to-left canvas text puts the Arabic face first');
+assert.match(js('core.js'), /R\.rtlFont = .*"Jarvis Arabic RTL", "\$1"/, 'right-to-left canvas text puts the Arabic face first');
 assert.match(js('agent.js'), /const rf = R\.rtlFont\(line\.s, fontFor\(0\)\)/, 'the bubble draws Arabic lines with it');
 assert.match(js('agent-panel.js'), /\.rp-body :dir\(rtl\) \{ font-family: "Jarvis Arabic RTL"/, 'the card too, per paragraph');
 assert.match(js('notch.js'), /\.nc-line:dir\(rtl\) \{ font-family: "Jarvis Arabic RTL"/, 'and the capsule, per line');

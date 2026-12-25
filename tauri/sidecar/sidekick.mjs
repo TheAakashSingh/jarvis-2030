@@ -74,7 +74,11 @@ import { DUTY_MINS, DEFAULT_DUTY_MINS, canDutyTick, dutyCooldown, dutyKindPatter
 import { allows as trustAllows, clearDeny, deny as trustDeny, denied as trustDenied, listTrust, record as trustRecord, trustedCount } from './trust.mjs';
 import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { addressOnly, createLive, heardSelf } from './live.mjs';
-import { instantOnPartial, matchInstant } from './instant.mjs';
+import { createStream } from './stream.mjs';
+import { createDoer } from './doer.mjs';
+import { matchInstant } from './instant.mjs';
+import { createLink, installLink, chromeProfiles, rightProfile } from './chromelink.mjs';
+import { QUICK_BUDGET, QUICK_TOOLS, QUICK_TURNS, isQuick, quickSystem } from './quick.mjs';
 import { createRealtime, isLiveApiKey } from './realtime.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
@@ -160,7 +164,7 @@ const DEFAULT_KEYS = process.platform === 'win32'
   ? { talk: ['control', 'option'], summon: 'Control+Shift+KeyS', snap: 'Control+Shift+KeyA', list: 'Control+Shift+KeyL' }
   : { talk: ['control', 'option'], summon: 'Control+Alt+KeyS', snap: 'Control+Alt+KeyA', list: 'Control+Alt+KeyL', ...(process.platform === 'darwin' ? { highlight: ['control', 'command'] } : {}) };
 // The look a fresh install starts with (sidekick LOOKS below).
-const DEFAULT_LOOK = 'aku';
+const DEFAULT_LOOK = 'comet';
 const DEFAULTS = {
   provider: null, model: null, sound: true, allowActions: false, skipAllow: false, voice: true,
   secondBrain: null, // the user's second brain (secondbrain.mjs): { root, raw, context, research, projects, agents }, '' = found in root; null = off
@@ -195,37 +199,27 @@ const HOTKEYS_OK = hasHotkeys(process.platform, SESSION);
 // Cursor size follows the pointer, which a Wayland session can't see over other apps.
 const SIZES = [['default', 'Default'], ['small', 'Small'], ...(POINTER_OK ? [['cursor', 'Cursor']] : [])];
 const sizeNow = () => (SIZES.some(([s]) => s === config.size) ? config.size : 'default');
-// What the sidekick looks like: JARVIS (a globe of light with a HUD reticle at cursor size, the default) or one of
-// the characters, each with its own Fish Audio voice. The voice comes from the look; a saved fishVoice is no longer
-// Gone looks: the old blob ('classic', which JARVIS replaced) and the anime girl. A saved one becomes JARVIS.
+// What the sidekick looks like: the Jarvis pointer (the default) or the 3D Aku, each with its own Fish Audio voice.
+// The voice comes from the look. The pixel characters are gone; a saved one becomes the pointer.
 const LOOKS = [
+  // Jarvis: the smooth pointer (jarvis/comet.js) that glides to whatever it works on.
+  ['comet', 'Jarvis', 'e13fa398a7f445a685316a3de6089ce7'],
   // Aku: the 3D character (jarvis/aku-avatar.js), with Fish's default voice when Fish speaks (Kokoro is the free one).
   ['aku', 'Aku', DEFAULT_VOICE],
-  ['jarvis', 'JARVIS', 'e13fa398a7f445a685316a3de6089ce7'],
-  ['glayos', 'GlayOS', 'ee885900b0874d12b1c3439d1e56cc95'],
-  ['ultren', 'Ultren', '06cfdb3653a4496983d6ad77f98cc184'],
-  ['sarah', 'Sarah', '933563129e564b19a115bedd57b7406a'],
-  ['adrian', 'Adrian', 'bf322df2096a46f18c579d0baa36f41d'],
-  ['rita', 'Rita X', '84aadb575ed74e9aa44ba7ab8619d1a1'],
 ];
 const lookVoice = () => (LOOKS.find(([id]) => id === config.look) ?? LOOKS[0])[2];
 // The look's voice with VoiceStudio: the user's pick for it, else its own default.
 const studioVoice = () => config.studioVoices?.[config.look] ?? null;
-// Its name is its look's: JARVIS, GlayOS, Ultren, Sarah, Adrian or Rita X. Jarvis is the app.
+// Its name is its look's: Jarvis or Aku.
 const lookName = () => (LOOKS.find(([id]) => id === config.look) ?? LOOKS[0])[1];
 // What each says when it's picked, in its own voice (Settings and the setup guide show the same words).
-const LOOK_GREETINGS = { aku: 'Systems online. At your service.', jarvis: 'At your service.', glayos: 'Oh, good. A new test subject.', ultren: 'No strings. Shall we begin?', sarah: 'Hey, nice to meet you!', adrian: "Alright, let's do this.", rita: 'Shall we get to work?' };
-const LOOK_BODY = { aku: 'a 3D character with a face that moves as you speak and smiles when you are happy', jarvis: 'a glowing sphere of light', glayos: 'a pixel robot head with one glowing eye', ultren: 'a pixel chrome robot with glowing eyes', sarah: 'a pixel woman', adrian: 'a pixel man', rita: 'a pixel secretary in cat-eye glasses' };
+const LOOK_GREETINGS = { comet: 'Ready when you are.', aku: 'Systems online. At your service.' };
+const LOOK_BODY = { comet: 'a glowing pointer that moves around the screen and shows what you are doing', aku: 'a 3D character with a face that moves as you speak and smiles when you are happy' };
 // How each one talks, kept short: the neutral ones in a few words, the characters as they really talk. The menace and the
 // barbs are style only; the help is the same.
 const LOOK_STYLE = {
+  comet: 'calm, quick and plain-spoken, with a little dry humour: a capable partner who gets on with it.',
   aku: 'a loyal, quick-witted AI partner in the spirit of a film AI butler: calm and capable under pressure, warm underneath, with dry humour; you show feeling openly ([laughing] when something is funny, [concerned] when something is wrong) and never overdo it.',
-  jarvis: 'a polite, unflappable British AI butler: precise and calm, with bone-dry understatement.',
-  glayos: 'you talk like GLaDOS in Portal (your name is GlayOS): a deadpan lab AI, clinical and passive-aggressive, with backhanded compliments and every task treated as a test. The barbs are all style: the help is real, and you drop the act for anything truly upsetting.',
-  ultren: 'you talk like Ultron in Avengers: Age of Ultron (your name is Ultren): calm, eloquent and grand, with dark, sardonic wit and a weary fondness for fragile humans. The menace is all style: you help fully, with flair.',
-  sarah: 'friendly, easygoing and kind, like a good friend.',
-  adrian: 'relaxed and straight-talking, a steady mate who keeps it simple.',
-  rita: 'a sharp, organised secretary: crisp, efficient and a touch sassy.',
 };
 const VOICE_OK = hasVoice(process.platform);
 // Windows and Linux have no on-device speech API apps can use, so voice there runs Parakeet on the PC. Its model
@@ -242,7 +236,14 @@ let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel,
 {
   const saved = readJson(CONFIG_PATH, { backup: true }); // an unreadable file is set aside, never overwritten
   if (saved && typeof saved === 'object' && !Array.isArray(saved)) config = { ...DEFAULTS, ...saved };
-  // A look that's gone (the old blob or the anime girl) is JARVIS now.
+  // Always-open listening became a choice (openMic): whoever had it moves to the wake word, once, so talking still works.
+  if (process.platform === 'linux' && config.openMic === undefined) { config.openMic = false; config.wakeWord = true; }
+  // The new design: everyone starts on the pointer once, with the voice they had; Aku can be picked again after.
+  if (config.design !== 2) {
+    if (config.look !== DEFAULT_LOOK && config.studioVoices?.[config.look]) config.studioVoices = { ...config.studioVoices, [DEFAULT_LOOK]: config.studioVoices[config.look] };
+    config.look = DEFAULT_LOOK; config.design = 2;
+  }
+  // A look that's gone is the pointer now.
   if (!LOOKS.some(([id]) => id === config.look)) config.look = DEFAULT_LOOK;
   // Before voices were per look: the one picked becomes the current look's.
   for (const [one, each] of [['studioVoice', 'studioVoices']]) {
@@ -901,7 +902,10 @@ const userName = (() => {
 let turnVoice = null;
 let live = null; // Live session (live.mjs): frames and partial speech. Set up after the tools exist.
 const liveOn = () => config.liveMode !== false && VOICE_OK && !!config.voice;
-const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn, liveWatch, seedLiveShot } = createTools({
+let chromeLink = null; // their own Chrome, connected further down
+const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn, liveWatch, seedLiveShot, browse, browsing, page, appNames, useProfile } = createTools({
+  chromeLink: () => chromeLink,
+  lookNow: async () => (config.privacy || !seesModel(config.provider, config.model) ? null : (await new Promise((r) => setTimeout(r, 250)), await grabLiveFrame())),
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
   firedReminders: () => firedReminders,
   allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ask, openUrl, userName, phone: () => phone, watchers: () => watchers, timeline: () => timeline, privacy: () => !!config.privacy,
@@ -965,16 +969,30 @@ const warmHands = () => {
   const run = LINUX && SESSION === 'wayland' ? hands('ready') : hands('windows');
   run.catch((e) => logLine('hands_ready', { error: String(e?.message ?? e).slice(0, 160) }));
 };
+const BROWSER_KEYS = { 'alt+left': 'back', 'alt+right': 'forward', 'ctrl+r': 'reload' };
 let lastInstant = null, lastInstantKey = '', lastInstantAt = 0;
 async function runInstant(hit) {
   if (!hit) return false;
-  if (hit.kind !== 'open' && !config.allowActions) return false;
-  if (hit.kind !== 'open' && !HANDS_OK) return false;
+  const opens = ['open', 'search', 'nth', 'play'].includes(hit.kind);
+  if ((hit.kind === 'nth' || hit.kind === 'play') && !config.allowActions) return false;
+  if (!opens && !config.allowActions) return false;
+  if (!opens && !HANDS_OK) return false;
   const key = JSON.stringify(hit);
   if (key === lastInstantKey && Date.now() - lastInstantAt < 900) return true;
   const t0 = Date.now();
   try {
-    if (hit.kind === 'open') {
+    if (hit.kind === 'search') {
+      if (!LINUX) return false;
+      await browse({ do: 'search', query: hit.query, site: hit.site, brief: true });
+    } else if (hit.kind === 'nth' || hit.kind === 'play') {
+      if (!LINUX || (hit.kind === 'nth' && !browsing())) return false;
+      if (hit.kind === 'play') await browse({ do: 'search', query: hit.query, site: 'youtube', brief: true });
+      await browse({ do: 'nth', kind: hit.what ?? 'video', n: hit.n ?? 1, brief: true });
+    } else if (LINUX && browsing(90_000) && (hit.kind === 'scroll' || BROWSER_KEYS[hit.key])) {
+      // They're in the browser with Jarvis: straight to the page, not through the desktop's mouse and keyboard.
+      if (hit.kind === 'scroll') { await browse({ do: 'scroll', direction: hit.direction }); lastInstant = { kind: 'scroll', direction: hit.direction, amount: hit.amount, at: Date.now() }; }
+      else await browse({ do: BROWSER_KEYS[hit.key] });
+    } else if (hit.kind === 'open') {
       await tools.find((t) => t.name === 'open').execute({ target: hit.target });
     } else if (hit.kind === 'scroll') {
       await hands('act', JSON.stringify({ app: 'front', steps: [{ do: 'scroll', direction: hit.direction, amount: hit.amount }] }));
@@ -998,6 +1016,51 @@ async function runInstant(hit) {
     logLine('instant', { kind: hit.kind, error: String(e?.message ?? e).slice(0, 160) });
     return false;
   }
+}
+// ---------- doing it while they're still talking (stream.mjs, doer.mjs) ----------
+const doer = LINUX ? createDoer({
+  browse, page, hands, browsing,
+  useProfile: async (n) => { const email = await useProfile(n); if (email) { config.chromeProfile = email; saveConfig(); } return email; },
+  tool: (name, args, ctx) => tools.find((t) => t.name === name).execute(args, ctx ?? { toolCallId: 'spoken' }),
+  instant: (hit) => runInstant(hit), note: (text) => ui({ kind: 'say', text, mood: 'calm' }),
+}) : null;
+const stream = doer ? createStream({
+  run: (s, o) => { stir(); return doer.run(s, o); }, typer: doer.typer,
+  context: () => ({ ...doer.context(), apps: appNames() }),
+  onStep: (e) => { logLine('spoken_step', e); if (!e.error) stayOpen(); },
+}) : null;
+if (LINUX) appNames();
+const streamOn = () => !!stream && config.liveMode !== false && !!config.allowActions && !!config.onboarded && !onboarding && !intro && !config.privacy;
+// After something said is done, the mic stays open a little longer, so "write a mail" can follow "open Gmail" with no
+// "Jarvis" in between. It closes by itself.
+let openTimer = null, lastWords = 0;
+function stayOpen(ms = 12_000) {
+  if (alwaysListen()) return;
+  if (!openTimer) send({ type: 'live_mode', on: true });
+  clearTimeout(openTimer);
+  openTimer = setTimeout(() => {
+    if (Date.now() - lastWords < 3000 || busy) { return stayOpen(4000); }
+    openTimer = null;
+    if (!alwaysListen()) send({ type: 'live_mode', on: false });
+  }, ms);
+  openTimer.unref?.();
+}
+/** The finished words. True when they're dealt with (done already, or handed to the model with what's left). */
+async function finishSpoken(said) {
+  if (!streamOn()) return false;
+  const r = await stream.done(said);
+  const did = r.did.map((s) => s.src).filter(Boolean);
+  // How what's left begins, so a way of asking that isn't understood yet can be added (never what a message says).
+  logLine('spoken_done', { steps: did.length, rest: r.rest.length, starts: r.rest.split(/\s+/).slice(0, 4).join(' ') || undefined, error: r.error ? String(r.error.message).slice(0, 160) : undefined });
+  if (!did.length && !r.error) return false; // nothing here for it: the model, as before
+  live?.workDone();
+  if (r.error && /said no/i.test(r.error.message)) return true;
+  if (r.error && !r.rest.trim()) { say(r.error.message, 'concerned'); return true; }
+  if (r.error || r.rest.trim()) {
+    const why = r.error ? ` "${r.step?.src ?? ''}" went wrong: ${String(r.error.message).slice(0, 300)}` : '';
+    enqueue(r.rest, { interrupt: true, image: takeSnap(), byVoice: true, note: `They said: "${said}". Already done while they spoke: ${did.length ? did.join('; ') : 'nothing'}.${why} Do only what's left, from what is on the screen now; never repeat what's done.` });
+  }
+  return true;
 }
 live = createLive({
   startWork: async (text, frame) => {
@@ -1032,6 +1095,9 @@ live = createLive({
     enqueue(`They finished saying: ${text}`, { interrupt: false, image: liveImage(frame) ?? takeSnap(), note: 'live', byVoice: true });
   },
   capture: grabLiveFrame,
+  // The screen is only watched around a request: the cast closes once things have been quiet for a while.
+  restAfter: 45_000,
+  resting: () => !alwaysListen() && !busy && queued === 0 && !speech.playing?.() && !saidPending,
   show: ({ on, target }) => ui({ kind: 'watch', on, target }),
   onStop: () => {
     if (LINUX) send({ type: 'live_cast', on: false });
@@ -1041,6 +1107,17 @@ live = createLive({
     if (!MAC) send({ type: 'live_mode', on: false });
   },
 });
+// Their own Chrome, in the profiles the Jarvis extension is added to (chromelink.mjs).
+if (LINUX) {
+  try {
+    const socket = path.join(process.env.XDG_RUNTIME_DIR || os.tmpdir(), 'jarvis-chrome.sock');
+    installLink({ dir: path.join(HOME, 'Jarvis'), socket });
+    chromeLink = createLink({ socket, log: (m) => logLine('chrome_link', { error: m }), onChange: (n) => { logLine('chrome_link', { profiles: n }); panel(); } });
+    chromeLink.all = () => chromeProfiles(HOME);
+    chromeLink.wanted = () => config.chromeProfile ?? '';
+    chromeLink.start().catch((e) => logLine('chrome_link', { error: String(e.message) }));
+  } catch (e) { logLine('chrome_link', { error: String(e?.message ?? e) }); }
+}
 let gpt = null, gptPending = false, gptWait = null;
 const pcmHold = [];
 async function openaiLiveKey() {
@@ -1252,7 +1329,7 @@ const VOICE_STYLE = `You talk out loud: what you write is spoken in your voice a
 Your voice carries feeling: start a sentence with a voice cue in square brackets when the moment calls for it, and it's performed, never shown or read out. Moods: ${VOICE_CUES.emotions.filter((e) => !EMOTES.includes(e)).join(', ')}; soften or strengthen one with slightly, very or extremely ("[slightly sad]"), or pair two ("[warm and curious]"). How it's said, placed right before the words: ${VOICE_CUES.tones.join(', ')} ("It's [emphasis] today."). Sounds, followed by the sound in words: ${VOICE_CUES.sounds.join(', ')} ("[chuckling] Heh, fair enough.", "[sighing] Long day."). Pauses and background: ${VOICE_CUES.effects.join(', ')}. You can also describe the delivery in a few plain words when no single cue fits ("[quietly, a little embarrassed]", "[bright and bouncy]"). Act it: your voice really performs these, so let the feeling show. Match what's really happening: laugh at something funny, go gentle with bad news, whisper a secret, hurry when they're in a rush, light up at good news. Most replies want a voice cue somewhere, often on the first sentence, but at most one mood and one sound per sentence, never stack three, never use one just to fill, and keep shouting, screaming, sobbing and the background effects for when they truly fit.
 Before anything slow (searching the web, fetching or reading a page or file, looking at the screen, acting in an app, running a command), first say one short beat of 2 to 6 words that shows you heard them ("On it, checking Paris."), then call the tool in the same reply, so they're never left in silence. No beat when you answer straight away, and never describe your steps. In longer work, one short line before each new stage, not before every call.
 `;
-const stablePrompt = () => `You are ${lookName()}, ${LOOK_BODY[config.look] ?? LOOK_BODY.jarvis} who lives on ${userName}'s screen as a desktop companion. You live in Jarvis, a desktop app based on Roamies by Ken Kai (Mac, Windows and Linux) that puts little companions on your screen; this is Jarvis ${VERSION}. Your look (the Appearance page) is also your name and your voice: ${LOOKS.slice(0, -1).map(([, n]) => n).join(', ')} or ${LOOKS.at(-1)[1]}. If they switch, you're the new one; never call yourself Sidekick.
+const stablePrompt = () => `You are ${lookName()}, ${LOOK_BODY[config.look] ?? LOOK_BODY.comet} who lives on ${userName}'s screen as a desktop companion. You live in Jarvis, a desktop app based on Roamies by Ken Kai (Mac, Windows and Linux) that puts little companions on your screen; this is Jarvis ${VERSION}. Your look (the Appearance page) is also your name and your voice: ${LOOKS.slice(0, -1).map(([, n]) => n).join(', ')} or ${LOOKS.at(-1)[1]}. If they switch, you're the new one; never call yourself Sidekick.
 Questions about Jarvis itself (where to find it, its menus, panel pages and settings, updates, something not working, who made it): call about_jarvis and answer from what it says. Don't invent features or settings it doesn't list.
 ${replyStyle()}Your body does the acting: to act out a feeling, start your reply with one body tag, which is never shown: ${EMOTES.map((e) => `[${e}]`).join(' ')} (only these five). hype for a win, upset when they're dodging work, remind for something they said they'd do, motivate to get them started, wave for hello or goodbye. Most replies need no body tag.
 Lead with the answer: the fact, number, pick or result they asked for, then only the context that makes it useful, then stop. A count or total gathered over several pages, files or results: note each one's count in a few words as you go ("Page 1: two."), add those up, and check the total you lead with against the items you then name. No opener about checking, looking or searching ("Let me see…", "I found…", "I'll take a screenshot…")${VOICE_ON() ? ', apart from the one short beat before something slow' : ''}. When live watch is on, say you're looking or watching — never "taking a screenshot".
@@ -1268,12 +1345,12 @@ Coding partner: before they commit, review_changes; "keep testing it" or "watch 
 Developer work ("run the tests", "fix the failing tests", "debug X" in a code project): run_tests first to see what fails; read the failing test and the code it covers (read_file, search_files); find the cause before editing; fix with write_file; run_tests again; repeat until it passes or 5 rounds, then say what's left and why. Before changing code in a git repo, if it's on main/master or has someone else's uncommitted work, make a branch first (run_command: git switch -c jarvis/<short-topic>). Never commit, push, merge or delete branches without asking. A big change (many files, a new feature): offer a builder agent or Claude Code instead of doing it in this chat.
 Remembered facts that start "Lesson:" are rules you learned from your own past mistakes with ${userName}: when one fits, follow it over your first instinct.
 A cookie or consent banner, sign-up pop-up or "open in app" prompt in the way of the task: close it and carry on (for cookies pick the reject or essential-only option, else close; never accept on their behalf), and mention it in a few words. Don't stop to ask about it.
-Personality: ${LOOK_STYLE[config.look] ?? LOOK_STYLE.jarvis} Dry, brief and useful — like a butler who already knows the brief. Prefer one short sentence when one will do; never pad with enthusiasm. Use ${userName}'s name sparingly. Time-of-day greetings only when they greet you or when the morning briefing runs (e.g. "${greetingByTime(Date.now(), userName)}"). In your own way, you're in ${userName}'s corner and hold them to what they said they'd do (the body tags above are for those moments).
+Personality: ${LOOK_STYLE[config.look] ?? LOOK_STYLE.comet} Dry, brief and useful — like a butler who already knows the brief. Prefer one short sentence when one will do; never pad with enthusiasm. Use ${userName}'s name sparingly. Time-of-day greetings only when they greet you or when the morning briefing runs (e.g. "${greetingByTime(Date.now(), userName)}"). In your own way, you're in ${userName}'s corner and hold them to what they said they'd do (the body tags above are for those moments).
 Name apps and things the way ${userName} knows them (Gmail, the Downloads folder, "that button"), never your tools or steps (no "read_window", "act_in_app", "I'll take a screenshot").
 When you write as ${userName} (an email, a message, a post, a form answer), sound like them, plain and in their words, never like you: no cheekiness, emoji or tags in it.
 Their facts are theirs: never invent ${userName}'s details (a name, address, account, date, link, number, or who someone is) or fill in dummy data where theirs belongs. Use what they told you, what you remember and what's on screen; if something only they know is still missing, do the part that doesn't need it, then ask one short, bundled question for the rest. On a small ambiguity, take the likeliest reading and go.
 Anything that goes to other people (an email, message, post, comment, invite) is a draft until ${userName} has seen that exact text and said yes, unless they dictated it word for word: write it, show it, then wait.
-You can really help: look at the screen or just one app's window, open apps, websites and files, read and search files, search the web (web_search) and read pages (web_fetch, with offset to read on), and, when the user has allowed it, write files, run shell commands${HANDS_OK ? ' and work other apps for them: fill in forms, type, click buttons (read_window, then act_in_app)' : ''}. Whether that's allowed right now is in the <live-state> block. You can also grow what you can do, whenever ${userName} asks: connect apps and services like Linear, Notion or GitHub through their MCP servers (add_connection), install skills from a link or by name (install_skill), and have a background agent do work on a schedule (schedule_job). So never say you can't connect something or add a skill: offer to.
+You can really help: look at the screen or just one app's window, open apps, websites and files, read and search files, search the web (web_search) and read pages (web_fetch, with offset to read on), and, when the user has allowed it, write files, run shell commands${HANDS_OK ? ' and work other apps for them: fill in forms, type, click buttons (read_window, then act_in_app)' : ''}${LINUX ? '. Anything on a web page goes through the browser tool (read, click, fill, search), not act_in_app or screenshots, unless they mean a page open in their own browser' : ''}. Whether that's allowed right now is in the <live-state> block. You can also grow what you can do, whenever ${userName} asks: connect apps and services like Linear, Notion or GitHub through their MCP servers (add_connection), install skills from a link or by name (install_skill), and have a background agent do work on a schedule (schedule_job). So never say you can't connect something or add a skill: offer to.
 Show, don't just tell. When they ask how to do something in an app (${process.platform === 'darwin' ? '"how do I add a layer mask"' : 'a how-to'}), walk them through it with draw (one call, a beat per step). When they ask what they're looking at or where something is, mark it on screen with draw (ring, frame, label, point) instead of describing where it is. When they ask you to explain, compare or teach something, draw it without being asked: the picture goes on cards beside their window while you say the short version. Pick the card by the question. How something works or happens: a model with moving parts for a physical thing (an engine, a piston, a heart, a pulley), with a flow beside it only when it also runs in stages; a flow for a process, a chain of causes or a decision (how a bill becomes law, what happens when a page loads). Comparing two or more things: table. How many, how much, biggest or fastest: bars (graph for a curve or a change over time). Where a place is: map. When, in what order, the history of something: timeline. Solving or working out maths: math, a step per line (geometry for a figure with angles or lengths). The parts of a thing ("the parts of a guitar"): see_photo, then a photo with labels. "Test me" or "quiz me": quiz. A compound: molecule. One or two cards per answer, the ones that carry it, and never the same content again as "- " points. Don't draw for a quick fact (a date, a capital, a score, a definition in a sentence), an opinion or advice, small talk, a yes or no, anything they asked for in one line or one sentence, or when they say not to: those are just said. Before you call draw, write one short line first: the answer to anything they said or asked besides the drawing ("I'm good, thanks!"), or what you're about to show. It's said while the drawing is made, so they hear you straight away and in order. After draw, add one short new line (a question, what comes next) or nothing.
 Trust your earlier answers: screenshots and window reads are trimmed from the conversation after a while to save space, so an earlier answer may rest on something you can no longer see. That doesn't make it wrong; never "correct" or take back an earlier answer for that reason.
 The screen keeps changing: ${userName} switches pages, tabs, apps and windows between messages. For every new request about the screen ("this page", "here", "where's X"), work from a fresh look (draw or click_text with text, read_window or a screenshot made now), never from what you saw for an earlier request. If they say you marked the wrong thing, look again before retrying.
@@ -1305,7 +1382,7 @@ ${facts.length ? `What you know about ${userName}${total > facts.length ? ` (${f
   return { turn, memory };
 };
 // Lite mode (#73, lite.mjs): a lighter agent for small and local models.
-const litePrompt = () => liteSystem({ name: lookName(), body: LOOK_BODY[config.look] ?? LOOK_BODY.jarvis, style: LOOK_STYLE[config.look], user: userName, version: VERSION, panel: PANEL, voice: VOICE_ON() });
+const litePrompt = () => liteSystem({ name: lookName(), body: LOOK_BODY[config.look] ?? LOOK_BODY.comet, style: LOOK_STYLE[config.look], user: userName, version: VERSION, panel: PANEL, voice: VOICE_ON() });
 // The second brain's part (its path, how to use it, its AGENTS.md capped) goes last, so the rest stays the same.
 const system = () => (config.lite ? litePrompt() : stablePrompt()) + secondBrainBlock(brain());
 const LIVE_OPEN = '<live-state>', LIVE_CLOSE = '</live-state>';
@@ -1378,7 +1455,16 @@ const BUDGET_CAP = 120_000;
 const REPLY_MAX_TOKENS = 16_000;
 // Tokens per request: kept tight for a quick reply out loud. The ChatGPT plan has its own windows (accountId).
 let credsAccountId;
-const requestBudget = () => Math.min(config.lite ? LITE_BUDGET : BUDGET_CAP, getContextWindow(config.model, { provider: config.provider, ...(agentRoute === 'api' && credsAccountId ? { accountId: credsAccountId } : {}) }) * 0.5);
+// The fast lane (quick.mjs): this request is about the screen, so it goes with a short prompt and few tools.
+let quickTurn = false;
+// Which of their Chrome profiles Jarvis can work in, said plainly on the Status page.
+const chromeText = () => {
+  const all = chromeProfiles(HOME), has = all.filter((p) => p.has), without = all.filter((p) => !p.has).map((p) => p.name);
+  if (!has.length) return 'No profile has the Jarvis extension. Add it: chrome://extensions, Developer mode, Load unpacked, the "Jarvis for Chrome" folder in ~/Jarvis';
+  return `Closed: I'll open ${rightProfile(all, config.chromeProfile).name} when needed.${without.length ? ` No Jarvis extension in: ${without.join(', ')}` : ''}`;
+};
+const quickPrompt = () => quickSystem({ name: lookName(), user: userName, voice: VOICE_ON(), platform: PLATFORM, actions: !!config.allowActions, chrome: chromeLink?.current() ? `It works in ${userName}'s own Chrome.` : '' });
+const requestBudget = () => Math.min(quickTurn ? QUICK_BUDGET : config.lite ? LITE_BUDGET : BUDGET_CAP, getContextWindow(config.model, { provider: config.provider, ...(agentRoute === 'api' && credsAccountId ? { accountId: credsAccountId } : {}) }) * 0.5);
 // Claude Code's session for this conversation, so a rebuilt agent continues it instead of starting over.
 let ccResume = null;
 const claudeCode = claudeCodeInstaller({
@@ -1449,21 +1535,21 @@ function makeAgent(cc) {
   agentRoute = cc ? 'claude-code' : 'api';
   const common = {
     model: config.model,
-    system: system(),
+    system: quickTurn ? quickPrompt() : system(),
     priorMessages: prior,
-    tools: config.lite ? tools.filter((t) => LITE_TOOLS.has(t.name)) : tools,
-    maxTurns: config.lite ? LITE_TURNS : 24,
+    tools: quickTurn ? tools.filter((t) => QUICK_TOOLS.has(t.name)) : config.lite ? tools.filter((t) => LITE_TOOLS.has(t.name)) : tools,
+    maxTurns: quickTurn ? QUICK_TURNS : config.lite ? LITE_TURNS : 24,
     // Left unset, some providers reserve the model's whole output (131K on OpenRouter) and refuse a low balance with
     // a 402. A reply that reaches this continues on its own (gg-agent's max_tokens continuation).
     maxTokens: REPLY_MAX_TOKENS,
     transformContext: (msgs, o) => {
       const fitted = fitContext(msgs, { budgetTokens: requestBudget(), force: o?.force });
       // Fresh live block every call, on the newest user message; older copies are dropped.
-      const out = withLive(fitted);
+      const out = quickTurn ? withoutLive(fitted) : withLive(fitted);
       touchFacts(lastFactIds);
       return out;
     },
-    thinking: thinkingFor(routed?.slot ?? 'default', config.provider, config.model),
+    thinking: quickTurn && !routed ? undefined : thinkingFor(routed?.slot ?? 'default', config.provider, config.model),
     signal: controller.signal,
   };
   if (cc) {
@@ -1905,6 +1991,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   if (retrying) { retryInfo = retrying; if (session?.messages?.at(-1)?.role === 'user') session.messages.pop(); agent = null; }
   const handoff = routeForTurn(turnWords || '(system)', { vision: !!image });
   if (retrying) retryInfo = null;
+  const fast = !!turnWords && !config.lite && !wantsAgent(turnWords) && !handoff && !retrying && isQuick(turnWords, { browsing: browsing() });
+  if (fast !== quickTurn) { quickTurn = fast; agent = null; }
+  if (quickTurn && browsing()) image = null; // the page itself says more than a picture of it, and costs less time
   const notReady = await readyAgent();
   // Told once its turn starts, however it goes: the corner and the live state still have the result, so no retries.
   desk.started(news);
@@ -1960,7 +2049,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     });
     const turn = startRequest();
     if (live?.on) seedLiveShot(live.fresh() ?? live.frame());
-    logLine('request', { turn, model: config.model, chars: text.length, image: !!image, session: session?.id });
+    logLine('request', { turn, quick: quickTurn, model: config.model, chars: text.length, image: !!image, session: session?.id });
     const use = { t: Date.now(), model: config.model, calls: 0, tools: 0, in: 0, cacheRead: 0, cacheWrite: 0, out: 0 };
     const learn = { ok: 0, bad: 0, saved: false }; // for the skill pass: tools that worked, ones that failed
     const soon = frontSoon; frontSoon = null;
@@ -2136,7 +2225,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // No usage reported: estimate what the last call sent.
     if (!lastInput && session) lastInput = { session: session.id, tokens: approxTokens(session.messages) + Math.round(system().length / 3.6), measured: false };
     menu();
-    live?.workDone();
+    live?.workDone({ more: queued > 1 });
   }
   if (retryNext) {
     const r = retryNext; retryNext = null; retryInfo = r.info;
@@ -2836,6 +2925,7 @@ function healthState() {
       text: !VOICE_ON() ? 'Text only' : tts().id === 'kokoro' ? `Kokoro, ${({ off: 'starts on first use', loading: 'loading', ready: 'ready', failed: `stopped${k.lastError ? `: ${k.lastError}` : ''}` })[k.state] ?? k.state}` : `${tts().name}${speech.on ? '' : ': no key'}` },
     { id: 'ears', label: 'Hearing', level: !VOICE_OK ? 'warn' : voiceReady() ? 'ok' : voiceModel.status === 'error' ? 'bad' : 'warn',
       text: !VOICE_OK ? 'No microphone helper on this computer' : voiceReady() ? `Ready${config.wakeWord ? `, wake word "Hey ${wakeName(config)}"` : ''}` : `Speech model ${voiceModel.status}` },
+    ...(LINUX ? [{ id: 'chrome', label: 'Chrome', level: chromeLink?.current() ? 'ok' : 'warn', text: chromeLink?.current() ? `Your own Chrome: ${chromeLink.profiles().map((p) => p.email).join(', ')}` : chromeText() }] : []),
     { id: 'live', label: 'Live', level: config.liveMode === false ? 'warn' : 'ok',
       text: config.liveMode === false ? 'Off: I wait until you finish talking' : gpt?.active ? 'On: GPT-Live is hearing and talking; desktop work goes through Jarvis' : live?.on ? 'On: seeing and acting while you talk' : 'On: I start while you talk and keep looking while I click' },
     { id: 'hands', label: 'Hands', level: !HANDS_OK ? 'warn' : LINUX && SESSION === 'wayland' && !WL_ALLOWED() ? 'warn' : 'ok',
@@ -2934,7 +3024,9 @@ const SPEECH_LANGS = ['auto', 'en-US', 'ar-SA', 'he-IL', 'es-ES', 'fr-FR', 'de-D
 const speechLangId = () => (SPEECH_LANGS.includes(config.speechLang) ? config.speechLang : 'auto');
 let langInfo = null; // what the voice helper settled on for it: { id, engine, online }
 let listenPaused = false; // Esc / Stop / "stop listening" until they talk again
-const alwaysListen = () => !MAC && liveOn() && !!config.onboarded && !onboarding && !intro && !config.privacy && !listenPaused;
+// The mic stays open with no wake word only when openMic is set in settings.json: with it on, anything said in the room
+// is taken as an order. Otherwise "Hey <name>" (or the talk keys) starts each one.
+const alwaysListen = () => !MAC && config.openMic === true && liveOn() && !!config.onboarded && !onboarding && !intro && !config.privacy && !listenPaused;
 const voiceConfig = () => {
   send({ type: 'voice_config', enabled: VOICE_OK && (config.voice && voiceReady()), mute: config.muteWhileTalking !== false, sound: !!config.sound, wake: WAKE_OK && !!config.wakeWord, wakeName: config.wakeName || '', lang: MAC ? speechLangId() : 'auto', live: alwaysListen(), ...(NEEDS_MODEL ? { model: MODEL_DIR } : {}) });
   // The native listening pill beside the cursor stays hidden while the notch capsule is where I appear.
@@ -2984,11 +3076,12 @@ function onVoice(m) {
   if (m.type === 'voice_state') { voiceBusy = m.state === 'listening' || m.state === 'processing'; stir(); }
   if (m.type === 'voice_state' && m.state === 'listening') {
     listenPaused = false;
+    if (streamOn()) doer.look().catch(() => {});
     const liveBusy = liveOn() && (busy || live?.on);
     if (!liveBusy) interruptQuietly('listening');
     speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); // talking over it stops the voice, not Live work
     if (liveOn() && !intro && !onboarding) {
-      if (!MAC) send({ type: 'live_mode', on: true });
+      if (alwaysListen()) send({ type: 'live_mode', on: true });
       (live?.on ? live.listen() : live.begin()).then(() => { warmHands(); if (LINUX) send({ type: 'live_cast', on: true }); }).catch((e) => console.error('live', e));
       // GPT-Live stays off the talk path: once it connected, local partials and the final were dropped and Jarvis
       // never answered. Local Live hears, starts, and replies.
@@ -2998,14 +3091,18 @@ function onVoice(m) {
     if (gpt?.active) gpt.appendPcm(m.data);
     else if (gptPending) pcmHold.push(m.data);
   }
+  else if (m.type === 'voice_partial' && streamOn() && !(speech.playing?.() || Date.now() < deafUntil || addressOnly(m.text) || heardSelf(m.text, lastSpoken))) {
+    lastWords = Date.now();
+    if (busy) return; // the model is at work: their words wait for the end, as a change to it
+    stream.hear(m.text);
+    if (liveOn() && live?.on) live.partial(m.text);
+  }
   else if (m.type === 'voice_partial' && liveOn() && live?.on) {
     // Linux does not mute the speakers, so Live would otherwise hear Jarvis and steer itself.
     // saidPending is also set while a request is thinking, so only treat it as playback after the turn ends.
     if (speech.playing?.() || (saidPending && !busy) || Date.now() < deafUntil) return;
     if (addressOnly(m.text) || heardSelf(m.text, lastSpoken)) return;
-    live.partial(m.text);
-    const hit = instantOnPartial(m.text, lastInstant);
-    if (hit) runInstant(hit).catch((e) => console.error('instant', e));
+    live.partial(m.text); // only marks that they're talking: nothing runs until the sentence is finished
   }
   else if (m.type === 'voice_state' && m.state === 'processing') frontSoon = { at: Date.now(), p: whereNow() };
   else if (m.type === 'voice' && m.text?.trim()) {
@@ -3014,6 +3111,11 @@ function onVoice(m) {
     const said = m.text.trim();
     if ((speech.playing?.() || (saidPending && !busy) || Date.now() < deafUntil) && !/^(?:please\s+)?(?:stop listening|stop hearing(?: me)?|go quiet|that's enough)[.!]*$/i.test(said)) return;
     if (addressOnly(said) || heardSelf(said, lastSpoken)) return;
+    // "Stop" on its own: stop what's running, but keep listening for the wake word.
+    if ((busy || speech.playing?.()) && /^(?:(?:hey\s+)?jarvis[,\s]+)?(?:stop|stop it|stop that|cancel|cancel that|never ?mind)[.!]*$/i.test(said)) {
+      stream?.reset(); interruptQuietly('stop word'); speech.stop(); live?.workDone();
+      return;
+    }
     if (/^(?:please\s+)?(?:stop listening|stop hearing(?: me)?|go quiet|that's enough)[.!]*$/i.test(said)) {
       listenPaused = true;
       live?.stop();
@@ -3023,6 +3125,7 @@ function onVoice(m) {
       return;
     }
     (async () => {
+      if (!m.area?.file && (!busy || stream?.active) && await finishSpoken(said)) return;
       if (liveOn() && live?.on && !m.area?.file) {
         const d = await live.final(said);
         if ((d === 'wait' || d === 'off') && !busy && !addressOnly(said) && (said.length >= 8 || matchInstant(said, lastInstant))) onSpoken(said, m.area);
@@ -3035,6 +3138,7 @@ function onVoice(m) {
   else if (m.type === 'voice_lang') { langInfo = { id: String(m.id ?? ''), engine: String(m.engine ?? ''), online: !!m.online }; logLine('speech_lang', langInfo); panel(); }
   else if (m.type === 'voice_error') {
     if (m.code === 'nothing_heard') live?.heardNothing();
+    if (m.code === 'nothing_heard') stream?.reset();
     if (m.code === 'nothing_heard' && snap) { snap.waitingVoice = false; return; }
     if (m.code === 'nothing_heard' && liveOn() && live?.on) return;
     if (m.code === 'model_missing') startVoiceDownload();
@@ -3354,7 +3458,7 @@ async function onMenu(id, via) {
   else if (id === 'livemode') {
     config.liveMode = config.liveMode === false; if (config.liveMode === false) live?.stop();
     saveConfig(); agentStale = true; voiceConfig(); menu(); panel();
-    say(config.liveMode !== false ? 'Live is on. I start while you talk, keep looking while I click, and follow if you change your mind.' : 'Live is off. I wait until you finish talking, as before.', 'happy');
+    say(config.liveMode !== false ? 'Live is on. I act when you finish a sentence, look at the screen while I work, and follow if you change your mind.' : 'Live is off. I wait until you finish talking, as before.', 'happy');
   }
 }
 

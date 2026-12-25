@@ -37,7 +37,7 @@
   --panel: #071a1c;
   --ink: #e8fffa;
   --ink-2: #b4d8d1;
-  --ink-3: #8ab8b0;
+  --ink-3: #969dab;
   --accent: #78ffe2;
   --accent-hi: #a8ffed;
   --accent-lo: #5ce6c9;
@@ -55,8 +55,8 @@
 html, body { margin: 0; height: 100%; }
 body {
   background:
-    radial-gradient(520px 420px at 150px 330px, rgba(40, 170, 150, 0.16), transparent 70%),
-    radial-gradient(circle at 50% 50%, rgba(80, 210, 190, 0.09) 0.9px, transparent 1.3px) 0 0 / 8px 8px,
+    radial-gradient(520px 420px at 150px 330px, rgba(255, 154, 98, 0.16), transparent 70%),
+    radial-gradient(circle at 50% 50%, rgba(255, 154, 98, 0.09) 0.9px, transparent 1.3px) 0 0 / 8px 8px,
     var(--bg);
   color: var(--ink);
   font: 400 12px/1.55 var(--mono);
@@ -98,10 +98,10 @@ body {
 .px:focus-visible::before, .px:has(:focus-visible)::before { box-shadow: inset 0 0 0 2px var(--bg); }
 
 /* An LED status light: a lit square with a soft glow. */
-.led { display: inline-block; flex: none; width: 8px; height: 8px; background: #1e3f3d; }
-.led.on { background: var(--accent); box-shadow: 0 0 6px rgba(120, 255, 226, 0.9), 0 0 14px rgba(120, 255, 226, 0.35); }
+.led { display: inline-block; flex: none; width: 8px; height: 8px; background: #3a404d; }
+.led.on { background: var(--accent); box-shadow: 0 0 6px rgba(255, 154, 98, 0.9), 0 0 14px rgba(255, 154, 98, 0.35); }
 .led.busy { background: var(--accent); animation: led-blink 0.9s steps(2) infinite; }
-@keyframes led-blink { 50% { background: #1e3f3d; box-shadow: none; } }
+@keyframes led-blink { 50% { background: #3a404d; box-shadow: none; } }
 
 /* Invisible strip along the top (where a title bar would be) that moves the window. */
 .drag { position: fixed; inset: 0 0 auto 0; height: 34px; z-index: 20; cursor: default; }
@@ -111,16 +111,16 @@ body {
 /* The pad the Sidekick stands on, like the installer's. */
 .pad {
   position: absolute; left: 70px; top: 368px; width: 160px; height: 34px;
-  border: 2px dashed rgba(120, 255, 226, 0.26); border-radius: 50%;
+  border: 2px dashed rgba(255, 154, 98, 0.26); border-radius: 50%;
 }
 .panel { display: flex; flex-direction: column; padding: 46px 30px 22px 10px; min-width: 0; }
 
 /* ---------- progress: the LED bar is the only step indicator ---------- */
 .top { display: flex; align-items: center; margin-bottom: 22px; }
 .progress { display: flex; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.progress li { width: 22px; height: 6px; background: #14302f; transition: background-color .3s var(--ease), box-shadow .3s var(--ease); }
-.progress li.done { background: #2fae9b; }
-.progress li[aria-current="step"] { background: var(--accent); box-shadow: 0 0 8px rgba(120, 255, 226, 0.75); }
+.progress li { width: 22px; height: 6px; background: #262b35; transition: background-color .3s var(--ease), box-shadow .3s var(--ease); }
+.progress li.done { background: #c96a35; }
+.progress li[aria-current="step"] { background: var(--accent); box-shadow: 0 0 8px rgba(255, 154, 98, 0.75); }
 
 /* ---------- steps ---------- */
 /* The right padding keeps the scrollbar, when there is one, clear of the text. */
@@ -148,7 +148,7 @@ body {
 @media (prefers-reduced-motion: reduce) { .appear, .vanish { animation: none; } }
 h1 {
   margin: 0 0 10px; font: 900 32px/1.05 var(--display); letter-spacing: 0.01em; color: var(--ink);
-  text-shadow: 0 0 14px rgba(120, 255, 226, 0.35);
+  text-shadow: 0 0 14px rgba(255, 154, 98, 0.35);
 }
 /* Headings get focus programmatically so screen readers announce each step; never draw a ring there. */
 h1:focus, h1:focus-visible { outline: none; }
@@ -159,7 +159,7 @@ h2 { margin: 0; font: 700 13px/1.35 var(--mono); font-stretch: 87.5%; color: var
 .error > span { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .error > .link { flex: none; }
 .error[hidden] { display: none; }
-.glyph { color: var(--accent); filter: drop-shadow(0 0 4px rgba(120, 255, 226, 0.7)); }
+.glyph { color: var(--accent); filter: drop-shadow(0 0 4px rgba(255, 154, 98, 0.7)); }
 .trayicon { display: inline-block; width: 15px; height: 15px; vertical-align: -2px; }
 .cap .trayicon { width: 14px; height: 14px; vertical-align: 0; }
 
@@ -171,10 +171,10 @@ h2 { margin: 0; font: 700 13px/1.35 var(--mono); font-stretch: 87.5%; color: var
 .btn.primary { --bc: var(--accent); --fill: var(--accent); color: var(--accent-ink); }
 .btn.primary:hover { --bc: var(--accent-hi); --fill: var(--accent-hi); }
 .btn.primary:active { --fill: var(--accent-lo); }
-.btn.primary:disabled { --bc: #1c3634; --fill: #1c3634; color: #7f9f9a; cursor: default; }
+.btn.primary:disabled { --bc: #2a2f3a; --fill: #2a2f3a; color: #969dab; cursor: default; }
 .btn.ghost { --bc: var(--line-hi); }
 .btn.ghost:hover { --bc: var(--line-hot); }
-.btn.ghost:active { --fill: #0d2e2e; }
+.btn.ghost:active { --fill: #262b35; }
 .btn.ghost:disabled { --bc: var(--line); color: var(--ink-3); cursor: default; }
 .btn.text { background: transparent; color: var(--ink-2); padding-inline: 4px; }
 .btn.text:hover { color: var(--ink); }
@@ -194,7 +194,7 @@ h2 { margin: 0; font: 700 13px/1.35 var(--mono); font-stretch: 87.5%; color: var
 .rows[hidden] { display: none; }
 .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 6px 10px 6px 14px; min-height: 46px; }
 .row.focus { --bc: var(--line-hi); }
-.row.granted { --bc: #24675f; }
+.row.granted { --bc: #3f6f58; }
 .row p { margin: 1px 0 0; font-size: 11px; line-height: 1.4; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .status {
   display: inline-flex; align-items: center; gap: 8px; white-space: nowrap;
@@ -212,18 +212,18 @@ h2 { margin: 0; font: 700 13px/1.35 var(--mono); font-stretch: 87.5%; color: var
 /* Download progress: the step bar's LED segments, smaller. */
 .dl-wrap { display: inline-flex; align-items: center; gap: 10px; }
 .dl { display: inline-flex; gap: 2px; }
-.dl i { width: 8px; height: 6px; background: #14302f; transition: background-color .3s var(--ease), box-shadow .3s var(--ease); }
-.dl i.on { background: var(--accent); box-shadow: 0 0 6px rgba(120, 255, 226, 0.6); }
+.dl i { width: 8px; height: 6px; background: #262b35; transition: background-color .3s var(--ease), box-shadow .3s var(--ease); }
+.dl i.on { background: var(--accent); box-shadow: 0 0 6px rgba(255, 154, 98, 0.6); }
 .dl-pct { min-width: 4ch; text-align: right; }
 
 /* Pixel switch: a stepped track and a square knob. */
-.switch { appearance: none; width: 44px; height: 24px; padding: 0; border: 0; cursor: pointer; --bc: var(--line-hi); --fill: #0b2224; }
+.switch { appearance: none; width: 44px; height: 24px; padding: 0; border: 0; cursor: pointer; --bc: var(--line-hi); --fill: #2a2f3a; }
 .switch::after {
   content: ""; position: absolute; top: 6px; left: 6px; width: 12px; height: 12px;
   background: var(--ink-3); transition: transform .18s steps(4), background-color .18s var(--ease);
 }
-.switch[aria-checked="true"] { --bc: var(--accent); --fill: #0e3a36; }
-.switch[aria-checked="true"]::after { transform: translateX(20px); background: var(--accent); box-shadow: 0 0 8px rgba(120, 255, 226, 0.8); }
+.switch[aria-checked="true"] { --bc: var(--accent); --fill: #3a2a20; }
+.switch[aria-checked="true"]::after { transform: translateX(20px); background: var(--accent); box-shadow: 0 0 8px rgba(255, 154, 98, 0.8); }
 
 /* ---------- providers ---------- */
 .providers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
@@ -244,10 +244,10 @@ h2 { margin: 0; font: 700 13px/1.35 var(--mono); font-stretch: 87.5%; color: var
 .prov small { grid-column: 1 / -1; font: 500 11px/1.3 var(--mono); font-stretch: 87.5%; color: var(--ink-3); }
 .prov .led { margin-top: 4px; }
 .prov:hover { --bc: var(--line-hot); }
-.prov:active { --fill: #0b2526; }
+.prov:active { --fill: #262b35; }
 .prov:disabled { cursor: default; opacity: 0.5; }
 .prov.busy { --bc: var(--accent); opacity: 1; }
-.prov.on { --bc: var(--accent); --fill: #0a2a28; }
+.prov.on { --bc: var(--accent); --fill: #2a211d; }
 .prov.on small { color: var(--accent); }
 /* Picked (an API-key provider whose field is open, or a reply choice): a lit frame on the plain fill. */
 .prov[aria-pressed="true"], .prov[aria-checked="true"], .prov[aria-expanded="true"] { --bc: var(--accent); }
@@ -272,13 +272,13 @@ select {
   font: 500 13px/1.25 var(--mono); font-stretch: 87.5%;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h2v2H0zM2 2h2v2H2zM4 4h2v2H4zM6 2h2v2H6zM8 0h2v2H8z' fill='%23b4d8d1'/%3E%3C/svg%3E") no-repeat right 12px center;
 }
-select option { background: #061719; color: var(--ink); }
+select option { background: #191c22; color: var(--ink); }
 select:focus-visible { outline: none; }
 .note { margin: 8px 0 0; font-size: 11px; line-height: 1.4; color: var(--ink-3); }
 /* A list after a note keeps the gap a list has after the lead line. */
 .note + .rows { margin-top: 18px; }
 .field-row { display: flex; gap: 8px; }
-.field { display: flex; flex: 1; min-width: 0; --bc: var(--line-hi); --fill: #061719; }
+.field { display: flex; flex: 1; min-width: 0; --bc: var(--line-hi); --fill: #191c22; }
 /* A field takes focus from a click as well as the keyboard, so it lights up in the accent instead of the thick white
    ring buttons get. */
 .field:has(:focus-visible) { --bc: var(--accent); --bw: 2px; }
@@ -297,14 +297,14 @@ input:focus-visible { outline: none; }
 .caps { display: inline-flex; gap: 4px; }
 /* Keycaps: thicker bottom edge, like a key you could press. */
 .cap {
-  --bc: #2f6d66; --fill: #0c2a2c; --bw: 2px 2px 4px 2px;
+  --bc: #3a404d; --fill: #20242c; --bw: 2px 2px 4px 2px;
   display: inline-grid; place-items: center; min-width: 28px; height: 28px; padding: 0 7px 2px;
   color: var(--ink); font: 700 13px/1 var(--mono); font-stretch: 87.5%;
 }
 .chords { display: flex; flex-wrap: wrap; gap: 6px; }
 .chord { appearance: none; display: inline-flex; padding: 5px; border: 0; cursor: pointer; --bc: var(--line-hi); --fill: var(--panel); }
 .chord:hover { --bc: var(--line-hot); }
-.chord[aria-checked="true"] { --bc: var(--accent); --fill: #0a2a28; }
+.chord[aria-checked="true"] { --bc: var(--accent); --fill: #2a211d; }
 .chord[aria-checked="true"] .cap { --bc: var(--accent); color: var(--accent); }
 .try { display: flex; align-items: center; gap: 10px; min-height: 28px; margin-top: 10px; font-size: 12px; color: var(--ink-2); }
 .try-label { flex: none; display: inline-flex; align-items: center; gap: 6px; }
@@ -339,16 +339,16 @@ input:focus-visible { outline: none; }
 /* ---------- where to find ---------- */
 .menubar {
   display: flex; align-items: center; justify-content: flex-end; gap: 14px; height: 34px; padding: 0 14px; margin-bottom: 20px;
-  --bc: var(--line); --fill: #0b1f21;
+  --bc: var(--line); --fill: #20242c;
 }
-.mb-item { width: 18px; height: 6px; background: #2b4a48; }
+.mb-item { width: 18px; height: 6px; background: #3a404d; }
 .mb-item.short { width: 10px; }
 .mb-me {
   display: grid; place-items: center; width: 26px; height: 22px;
-  color: var(--accent); background: rgba(120, 255, 226, 0.14);
-  filter: drop-shadow(0 0 3px rgba(120, 255, 226, 0.8)); animation: ping 1.6s steps(2) infinite;
+  color: var(--accent); background: rgba(255, 154, 98, 0.14);
+  filter: drop-shadow(0 0 3px rgba(255, 154, 98, 0.8)); animation: ping 1.6s steps(2) infinite;
 }
-@keyframes ping { 50% { background: rgba(120, 255, 226, 0.34); } }
+@keyframes ping { 50% { background: rgba(255, 154, 98, 0.34); } }
 .mb-clock { font: 700 12px/1 var(--mono); font-stretch: 87.5%; color: var(--ink-2); }
 .mb-more { display: none; font: 700 12px/1 var(--mono); color: var(--ink-2); }
 /* Windows: the taskbar, with the tray's ^ overflow arrow before the icons. */
@@ -410,9 +410,9 @@ input:focus-visible { outline: none; }
 .quip {
   position: fixed; left: 0; top: 0; z-index: 6; margin: 0; width: max-content; max-width: 236px; padding: 8px 12px 9px;
   text-align: center; overflow-wrap: break-word;
-  --bc: var(--accent); --fill: #04191b;
-  color: #d6fff6; font: 900 15px/1.2 var(--display); letter-spacing: 0.03em; text-transform: uppercase;
-  text-shadow: 0 0 6px rgba(120, 255, 226, 0.6);
+  --bc: var(--accent); --fill: #191c22;
+  color: #f4f5f8; font: 900 15px/1.2 var(--display); letter-spacing: 0.03em; text-transform: uppercase;
+  text-shadow: 0 0 6px rgba(255, 154, 98, 0.6);
   pointer-events: none; opacity: 0; transform: translate(-50%, -100%) scale(.85);
   transition: opacity .18s var(--ease), transform .22s var(--ease);
 }
@@ -431,8 +431,8 @@ input:focus-visible { outline: none; }
 .pen-demo[hidden] { display: none; }
 .pen-demo svg { position: absolute; left: 0; top: 0; overflow: visible; }
 .pen-demo .rim, .pen-demo .ink { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-.pen-demo .rim { stroke: rgba(3, 39, 34, 0.6); stroke-width: 8.5; }
-.pen-demo .ink { stroke: var(--accent); stroke-width: 5.5; filter: drop-shadow(0 0 4px rgba(120, 255, 226, 0.75)); }
+.pen-demo .rim { stroke: rgba(16, 14, 13, 0.6); stroke-width: 8.5; }
+.pen-demo .ink { stroke: var(--accent); stroke-width: 5.5; filter: drop-shadow(0 0 4px rgba(255, 154, 98, 0.75)); }
 .pen-demo .stroke { opacity: 0.55; }
 .pen-demo .stroke.snapped { opacity: 1; }
 .pen-demo .stroke.snapped .ink { animation: pen-snap .32s var(--ease); }
@@ -440,9 +440,9 @@ input:focus-visible { outline: none; }
 .pen-demo .arrow { fill: #ffffff; stroke: #000000; stroke-width: 1.1; stroke-linejoin: round; }
 /* The talk keys, held down while the cursor moves: they ride along beside it. */
 .pen-keys { position: absolute; left: 0; top: 0; display: inline-flex; gap: 3px; }
-.pen-keys .cap { --bc: var(--line-hot); --fill: #0c2a2c; min-width: 24px; height: 24px; padding: 0 5px 2px; font-size: 12px; transition: transform .08s steps(2); }
+.pen-keys .cap { --bc: var(--line-hot); --fill: #20242c; min-width: 24px; height: 24px; padding: 0 5px 2px; font-size: 12px; transition: transform .08s steps(2); }
 /* Held down: the thick bottom edge goes (the key sinks) and it lights up, like the real keys while drawing. */
-.pen-keys.down .cap { --bc: var(--accent); --fill: #0e3a36; --bw: 2px; transform: translateY(2px); color: var(--accent); filter: drop-shadow(0 0 5px rgba(120, 255, 226, 0.55)); }
+.pen-keys.down .cap { --bc: var(--accent); --fill: #3a2a20; --bw: 2px; transform: translateY(2px); color: var(--accent); filter: drop-shadow(0 0 5px rgba(255, 154, 98, 0.55)); }
 
 @media (prefers-reduced-motion: reduce) {
   .pen-demo .stroke.snapped .ink { animation: none; }

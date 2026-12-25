@@ -612,8 +612,27 @@ fn start_live_pipe() -> Result<(), String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("gst-launch-1.0: {e}"))?;
+    watch_recorder(child.id(), &stem);
     *PIPE.lock().unwrap_or_else(|e| e.into_inner()) = Some(LivePipe { child, stem });
     Ok(())
+}
+
+/// If Jarvis dies without stopping its recorder (a crash, a kill), this ends the recorder and deletes its frames.
+/// While Jarvis runs it does nothing: stopping normally is stop_pipe's job.
+fn watch_recorder(recorder: u32, stem: &str) {
+    let script = r#"while kill -0 "$1" 2>/dev/null; do kill -0 "$2" 2>/dev/null || exit 0; sleep 1; done; kill "$2" 2>/dev/null; sleep 1; rm -f "$3"*"#;
+    let frames = std::env::temp_dir().join(stem);
+    let _ = Command::new("sh")
+        .args(["-c", script, "jarvis-recorder-watch", &std::process::id().to_string(), &recorder.to_string(), &frames.to_string_lossy()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
+/// Jarvis is quitting: no screen recording outlives it.
+pub(crate) fn quit_cast() {
+    let _ = stop_cast();
 }
 
 fn newest_pipe_frame() -> Option<PathBuf> {

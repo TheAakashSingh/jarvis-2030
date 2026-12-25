@@ -4,6 +4,8 @@
 
 const FILLER = /^(u+m+|u+h+|hmm+|mm+|ah+|oh+|er+|okay|ok|so|like|yeah|yes|no|please|just|can|you|the|a|an|to|and|uh|hey|hi|hello|jarvis)$/i;
 const STEER = /\b(no|wait|stop|instead|actually|cancel|don't|dont|never ?mind|wrong|other one)\b/i;
+// Said about the work, not a new order: it must not stop what's running.
+const REMARK = /^(?:(?:ok(?:ay)?|oh|yes|yeah|wow|jarvis)[,\s]+)*(?:thanks?\b|thank you|great\b|nice\b|good\b|cool\b|perfect\b|awesome\b|very good|well done|that'?s\s|that is\s|it'?s (?:ok|good|fine|working))/i;
 const ADDRESS = /^(?:(?:hey|hi|hello|ok|okay|yo)\s+)?jarvis[.!?]*$/i;
 
 export const wordsOf = (text) => String(text ?? '').toLowerCase().replace(/[^a-z0-9\s']/g, ' ').split(/\s+/).filter(Boolean);
@@ -75,6 +77,9 @@ export function liveDecision({ started = '', text = '', done = false } = {}) {
   // Always-on hearing picks up short fragments ("uh", "no", a half word). Those are not a new order.
   if (!actionable(t) && !(STEER.test(t) && wordsOf(t).length >= 2)) return 'hold';
   if (steerNeeded(started, t)) return 'steer';
+  // A finished sentence that isn't the one under way is a new order, even a shorter one ("open the files app" after a
+  // long search): it used to be held, so they were heard and never answered.
+  if (done && !REMARK.test(t) && !sameRequest(started, t) && extraWords(started, t).length >= 2) return 'steer';
   // They kept talking after we started on a fragment: send the finished words after the current tools, without aborting.
   if (done && sameRequest(started, t) && extraWords(started, t).length) return 'extend';
   return 'hold';
@@ -92,7 +97,18 @@ export function createLive({
   capture = async () => null,
   show = () => {},
   onStop = () => {},
+  early = false, // start from half-heard words; off: act once they finish the sentence
+  restAfter = 0, // stop looking at the screen this long after the last work or words (0: never)
+  resting = () => true, // false while something still needs the session (working, speaking)
 } = {}) {
+  let nap = null;
+  const wake = () => { cancel(nap); nap = null; };
+  const rest = () => {
+    wake();
+    if (!on || !restAfter) return;
+    nap = schedule(() => { if (!on || talking) return; if (!resting()) return rest(); api.stop(); }, restAfter);
+    nap?.unref?.();
+  };
   let on = false, talking = false, started = '', latest = null, grab = null, due = null, busyGrab = false;
 
   const status = () => ({ on, talking, started, frameAt: latest?.at ?? null });
@@ -138,7 +154,7 @@ export function createLive({
     return decision;
   }
 
-  return {
+  const api = {
     status,
     get on() { return on; },
     get talking() { return talking; },
@@ -151,6 +167,7 @@ export function createLive({
       return latest && now() - latest.at <= maxAge ? latest : null;
     },
     async begin() {
+      wake();
       on = true; talking = true; started = '';
       paint();
       await look();
@@ -160,6 +177,7 @@ export function createLive({
     /** Another take while Live work is already running: keep the started request. */
     async listen() {
       if (!on) return this.begin();
+      wake();
       talking = true;
       paint();
       return status();
@@ -167,6 +185,8 @@ export function createLive({
     partial(text) {
       if (!on) return;
       talking = true;
+      wake();
+      if (!early) return;
       cancel(due);
       const said = String(text ?? '').trim();
       due = schedule(() => { apply(said, false).catch(() => {}); }, wait);
@@ -180,10 +200,12 @@ export function createLive({
       // A finished take with too little to act on is ignored so room noise cannot start or steer work.
       if (!started && !actionable(said)) {
         paint();
+        rest();
         return 'wait';
       }
       const decision = await apply(said, true);
       paint();
+      rest();
       return decision;
     },
     heardNothing() {
@@ -191,17 +213,23 @@ export function createLive({
       cancel(due); due = null;
       // Always-on Live keeps the session: silence is not a stop order.
       paint();
+      rest();
     },
-    workDone() {
+    /** A request ended. `more`: another is waiting its turn, so its words stay the ones under way. */
+    workDone({ more = false } = {}) {
       talking = false;
+      if (!more) started = ''; // the next thing they say is a new request, not a change to this one
       paint();
+      rest();
     },
     stop() {
       on = false; talking = false; started = ''; latest = null;
       cancel(due); cancel(grab); due = grab = null;
+      wake();
       paint();
       onStop();
       return status();
     },
   };
+  return api;
 }

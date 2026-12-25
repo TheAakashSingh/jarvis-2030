@@ -298,6 +298,15 @@
     const once = (clip, ms) => { if (!A.ready) return; A.play(clip); until = performance.now() + ms; };
     return { act: (a) => once(a === 'hype' ? 'dance' : 'wave', a === 'hype' ? 2600 : 1800), appear() {}, setForm() {} };
   }
+  // The pointer, as it is on the desktop: a still picture, with a nod when it's picked.
+  function stillComet(canvas, w, h) {
+    const C = window.Jarvis?.comet;
+    if (!C) return null;
+    const dpr = Math.max(1, devicePixelRatio || 1), ctx = canvas.getContext('2d');
+    canvas.width = w * dpr; canvas.height = h * dpr; canvas.style.width = `${w}px`; canvas.style.height = `${h}px`;
+    ctx.scale(dpr, dpr); C.draw(ctx, w / 2 - 19, h / 2 - 19, 38, { still: true });
+    return { act() { if (!REDUCED.matches) canvas.animate([{ transform: 'none' }, { transform: 'translate(-3px,-3px) scale(1.08)' }, { transform: 'none' }], { duration: 320, easing: 'ease-out' }); }, setForm() {}, setLook() {}, appear() {} };
+  }
   function liveJarvis(canvas, w, h, { look = 'jarvis', y = 0.56, form = 'default' } = {}) {
     if (!window.Jarvis?.ditherKit) return null;
     const dpr = Math.min(2, devicePixelRatio || 1);
@@ -351,8 +360,8 @@
 
   // The header's Jarvis: your look, reacting to what's going on. A short line beside it when something changes.
   // The same size and detail as the look tiles (fewer dots than that and the faces turn to noise).
-  const avatar = liveJarvis($('avatar'), 100, 74, { y: 0.55 });
-  const QUIPS = { aku: 'Systems online. At your service.', jarvis: 'At your service.', glayos: 'Oh, good. A new test subject.', ultren: 'No strings. Shall we begin?', sarah: 'Hey, nice to meet you!', adrian: "Alright, let's do this.", rita: 'Shall we get to work?' };
+  const avatar = $('avatar') ? liveJarvis($('avatar'), 100, 74, { y: 0.55 }) : null; // the header shows the mark
+  const QUIPS = { comet: 'Ready when you are.', aku: 'Systems online. At your service.' };
   let quipTimer = 0, seen = { look: null, update: null, opened: 0 };
   function quip(text, secs = 2.6) {
     const q = $('saying'), n = $('by');
@@ -366,7 +375,7 @@
     const aku = state.look === 'aku' && !!window.Jarvis?.akuAvatar;
     if ($('avatar-aku')) { $('avatar-aku').hidden = !aku; $('avatar').hidden = aku; }
     if (aku && seen.look && state.look !== seen.look) { akuHead?.act('wave'); quip(QUIPS.aku); }
-    if (!avatar) return;
+    if (!avatar) { if (seen.look && state.look !== seen.look) quip(QUIPS[state.look] ?? 'Hi!'); seen.look = state.look; seen.update = state.update.available; return; }
     avatar.pose = state.busy ? 'think' : state.status.state === 'off' ? 'concerned' : null;
     if (seen.look && state.look !== seen.look) { avatar.setLook(state.look); avatar.act('wave'); quip(QUIPS[state.look] ?? 'Hi!'); }
     else avatar.setLook(state.look);
@@ -777,7 +786,7 @@
       if (!t) {
         const cv = el('canvas', { 'aria-hidden': 'true' });
         const b = el('button', { className: 'px looktile', type: 'button', role: 'radio', 'data-k': `look:${id}` }, cv, el('span', { className: 'name', textContent: name }));
-        const r = id === 'aku' ? liveAku(cv, 104, 76) : liveJarvis(cv, 104, 76, { look: id, y: 0.55, form: state.size });
+        const r = id === 'comet' ? stillComet(cv, 104, 76) : id === 'aku' ? liveAku(cv, 104, 76) : liveJarvis(cv, 104, 76, { look: id, y: 0.55, form: state.size });
         t = { b, r, waved: 0 };
         const wave = () => { if (r && Date.now() - t.waved > 3500) { t.waved = Date.now(); r.act('wave'); } };
         b.addEventListener('pointerenter', wave);
@@ -1518,7 +1527,7 @@
         { id: 'memory', label: 'Memory', level: 'ok', text: '42 facts, 3 lessons learned, 6 skills' },
       ],
       phone: q.has('nophone') ? { set: false } : { set: true, bot: 'my_jarvis_bot', owner: q.has('unpaired') ? null : 'Aakash', code: q.has('unpaired') ? '482913' : null, status: 'on', on: true },
-      name: 'Aku', look: 'aku', looks: [['aku', 'Aku'], ['jarvis', 'JARVIS'], ['glayos', 'GlayOS'], ['ultren', 'Ultren'], ['sarah', 'Sarah'], ['adrian', 'Adrian'], ['rita', 'Rita X']],
+      name: 'Jarvis', look: 'comet', looks: [['comet', 'Jarvis'], ['aku', 'Aku']],
       size: 'default', sizes: [['default', 'Default'], ['small', 'Small'], ['cursor', 'Cursor']],
       replies: 'voice', fishKey: true, fishModel: 'drama-3', fishFree: false,
       // ?tts=gemini: Gemini as the voice, its key saved.

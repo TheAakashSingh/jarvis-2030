@@ -38,6 +38,10 @@ export function describe(name, args = {}) {
     case 'use_connection': return [`Using ${short(args.server)}`, `Used ${short(args.server)}`];
     case 'schedule_job': return [`Scheduling ${short(args.title)}`, `Scheduled ${short(args.title)}`];
     case 'update_job': return args.action === 'run_now' ? ['Starting a job', 'Started a job'] : ['Updating a job', 'Updated a job'];
+    case 'browser': {
+      const w = { open: ['Opening a page', 'Opened a page'], search: ['Searching', `Searched for ${short(args.query)}`], read: ['Reading the page', 'Read a page'], click: ['Clicking in Chrome', 'Clicked in Chrome'], fill: ['Filling in a form', 'Filled in a form'], choose: ['Filling in a form', 'Filled in a form'] };
+      return w[args.do] ?? ['Working in Chrome', 'Worked in Chrome'];
+    }
     case 'open': {
       const t = String(args.target ?? '');
       const what = /^https?:\/\//i.test(t) ? host(t) : short(base(t));

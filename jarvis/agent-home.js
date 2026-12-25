@@ -22,7 +22,7 @@
 
   const css = `
 .ah-col { position: fixed; left: 0; top: 0; z-index: 5; width: 300px; display: flex; flex-direction: column; gap: 8px; pointer-events: none; will-change: transform; }
-.ah, .ahs { --ink: #e8fffa; --ink-2: #b4d8d1; --ink-3: #8ab8b0; --accent: #78ffe2; --line-hi: #2f7c74; --line-hot: #4fbfa9; --note: #e9a196;
+.ah, .ahs { --ink: #f5f6fa; --ink-2: #c3c8d3; --ink-3: #9aa1b0; --accent: #ff9a62; --line-hi: #3a404d; --line-hot: #6a7182; --note: #e9a196;
   --s: 2px; --ease: cubic-bezier(.2, .8, .2, 1);
   --notch: polygon(
     calc(var(--s) * 2) 0, calc(100% - var(--s) * 2) 0, calc(100% - var(--s) * 2) var(--s), calc(100% - var(--s)) var(--s),
@@ -31,10 +31,10 @@
     calc(100% - var(--s) * 2) calc(100% - var(--s)), calc(100% - var(--s) * 2) 100%, calc(var(--s) * 2) 100%,
     calc(var(--s) * 2) calc(100% - var(--s)), var(--s) calc(100% - var(--s)), var(--s) calc(100% - var(--s) * 2),
     0 calc(100% - var(--s) * 2), 0 calc(var(--s) * 2), var(--s) calc(var(--s) * 2), var(--s) var(--s), calc(var(--s) * 2) var(--s));
-  pointer-events: auto; cursor: default; box-sizing: border-box; padding: 2px; background: var(--line-hot); color: #051214; clip-path: var(--notch);
-  font: 400 12px/1.45 "Martian Mono", "Jarvis Arabic", ui-monospace, Menlo, monospace;
-  filter: drop-shadow(0 0 10px rgba(120, 255, 226, .18)) drop-shadow(0 8px 22px rgba(0, 0, 0, .45)); }
-.ah-in, .ahs-in { background: rgba(5, 18, 20, .97); color: var(--ink); clip-path: var(--notch); }
+  pointer-events: auto; cursor: default; box-sizing: border-box; padding: 2px; background: var(--line-hot); color: #101216; border-radius: var(--round, 12px);
+  font: 400 12px/1.45 "Ubuntu Sans", "Inter", "Ubuntu", "Cantarell", "Jarvis Arabic", system-ui, "Jarvis Arabic", ui-monospace, Menlo, monospace;
+  filter: drop-shadow(0 0 10px rgba(255,154,98, .18)) drop-shadow(0 8px 22px rgba(0, 0, 0, .45)); }
+.ah-in, .ahs-in { background: rgba(5, 18, 20, .97); color: var(--ink); border-radius: var(--round, 12px); }
 /* Panels unfold on the way in and only dissolve on the way out: the entrance is a one-way keyframe, the exit
    is just the opacity transition (260 ms). */
 .ah { transform-origin: top right; opacity: 0; transition: opacity .26s ease-out; }
@@ -68,8 +68,8 @@
 /* Stop asks first, in the same spot (like the panel's X buttons): pressed, it turns into Confirm for 4 s. */
 .ah-x { min-width: 26px; width: auto; }
 .ah-x > .yes { display: none; }
-.ah-x[aria-pressed="true"] { padding: 0 8px; background: #ffb4a8; color: #032722; font: 700 11px/1.25 "Martian Mono", "Jarvis Arabic", ui-monospace, Menlo, monospace; animation: ah-arm 600ms steps(2, end) 2; }
-.ah-x[aria-pressed="true"]:hover { background: #ffcbc2; color: #032722; }
+.ah-x[aria-pressed="true"] { padding: 0 8px; background: #ffb4a8; color: #2a1306; font: 700 11px/1.25 "Ubuntu Sans", "Inter", "Ubuntu", "Cantarell", "Jarvis Arabic", system-ui, "Jarvis Arabic", ui-monospace, Menlo, monospace; animation: ah-arm 600ms steps(2, end) 2; }
+.ah-x[aria-pressed="true"]:hover { background: #ffcbc2; color: #2a1306; }
 .ah-x[aria-pressed="true"] > .no { display: none; }
 .ah-x[aria-pressed="true"] > .yes { display: inline; }
 @keyframes ah-arm { 50% { background: #ff8a78; } }
@@ -84,15 +84,15 @@
 .ah-q { margin: 0 0 8px; font-size: 11.5px; line-height: 1.45; color: var(--ink-2); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .ah-btns { display: flex; gap: 8px; }
 .ah-chip, .ahs-chip { all: unset; box-sizing: border-box; height: 26px; padding: 0 11px; display: inline-grid; place-items: center; cursor: pointer;
-  font: 700 11px/1.25 "Martian Mono", "Jarvis Arabic", ui-monospace, Menlo, monospace; white-space: nowrap;
+  font: 700 11px/1.25 "Ubuntu Sans", "Inter", "Ubuntu", "Cantarell", "Jarvis Arabic", system-ui, "Jarvis Arabic", ui-monospace, Menlo, monospace; white-space: nowrap;
   --c: 4px; clip-path: polygon(var(--c) 0, calc(100% - var(--c)) 0, 100% var(--c), 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, var(--c) 100%, 0 calc(100% - var(--c)), 0 var(--c));
   background: #0b2224; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--accent); transition: background-color .12s var(--ease), color .12s var(--ease); }
 .ah-chip:hover, .ahs-chip:hover { background: #12393a; color: var(--ink); }
 .ah-chip:active, .ahs-chip:active { background: #164446; color: var(--ink); }
-.ah-chip.yes { background: var(--accent); color: #032722; box-shadow: none; }
-.ah-chip.yes:hover { background: #a6ffeb; color: #032722; }
-.ah-chip.yes:active { background: #5fe0c6; color: #032722; }
-.ah-chip:focus-visible, .ahs-chip:focus-visible { outline: 2px solid #e6fffa; outline-offset: 2px; clip-path: none; }
+.ah-chip.yes { background: var(--accent); color: #2a1306; box-shadow: none; }
+.ah-chip.yes:hover { background: #a6ffeb; color: #2a1306; }
+.ah-chip.yes:active { background: #5fe0c6; color: #2a1306; }
+.ah-chip:focus-visible, .ahs-chip:focus-visible { outline: 2px solid #fff3ea; outline-offset: 2px; clip-path: none; }
 .ah-chip:disabled, .ahs-chip:disabled { background: #0b2224; color: var(--ink-3); box-shadow: inset 0 0 0 1.5px var(--line-hi); cursor: default; }
 /* The made shelf: what one agent made, until it's closed. */
 .ahs { opacity: 0; transition: opacity .26s ease-out; }

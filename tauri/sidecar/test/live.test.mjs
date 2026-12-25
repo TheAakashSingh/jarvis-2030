@@ -44,6 +44,7 @@ assert.equal(steerNeeded('open chrome and go to gmail now', 'open it'), false);
 {
   const jobs = [];
   const live = createLive({
+    early: true,
     wait: 5,
     every: 60_000,
     startWork: async (text, frame) => { jobs.push(['start', text, !!frame]); },
@@ -72,6 +73,7 @@ assert.equal(steerNeeded('open chrome and go to gmail now', 'open it'), false);
 {
   const jobs = [];
   const live = createLive({
+    early: true,
     wait: 5,
     every: 60_000,
     startWork: async (text) => { jobs.push(['start', text]); },
@@ -92,6 +94,7 @@ assert.equal(steerNeeded('open chrome and go to gmail now', 'open it'), false);
 {
   const jobs = [];
   const live = createLive({
+    early: true,
     wait: 5,
     every: 60_000,
     startWork: async (text) => { jobs.push(['start', text]); },
@@ -153,6 +156,7 @@ assert.equal(steerNeeded('open chrome and go to gmail now', 'open it'), false);
 
 {
   const live = createLive({
+    early: true,
     wait: 5,
     every: 60_000,
     startWork: async () => {},
@@ -176,7 +180,8 @@ assert.equal(steerNeeded('open chrome and go to gmail now', 'open it'), false);
   const side = readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
   assert.match(host, /partial'\) \{ listen\?\.set\(m\.text\)/, 'listening paints the live words as they arrive');
   assert.match(notch, /heard\(text\) \{ st\.heard = String\(text/, 'the notch shows the words being heard');
-  assert.match(side, /instantOnPartial\(m\.text/, 'closed commands can run from a live partial');
+  assert.ok(!/instantOnPartial|runInstant\(hit\)\.catch/.test(side), 'nothing runs from half a sentence, so nothing runs twice');
+  assert.match(side, /config\.openMic === true && liveOn/, 'an open mic with no wake word is only by choice');
   assert.match(side, /alwaysListen/, 'Live listen stays on until they stop it');
   assert.match(side, /stop listening/, 'they can order listening to stop');
   assert.match(side, /speech\.playing\?\.\(\) \|\| \(saidPending && !busy\)/, 'Live ignores the mic while Jarvis is speaking');
@@ -185,5 +190,40 @@ assert.equal(steerNeeded('open chrome and go to gmail now', 'open it'), false);
   assert.match(side, /addressOnly\(m\.text\)/, 'Hey Jarvis alone does not start work');
   assert.match(side, /note === 'live' && !live\?\.talking/, 'Live does not say On it while they are still talking');
 }
+
+// What went wrong on the laptop (23 Dec): half a sentence started work, the rest of it aborted that work, and once a
+// request had run, the next shorter one was "held" and never answered.
+{
+  const jobs = [];
+  let working = false;
+  const live = createLive({
+    every: 60_000, restAfter: 40, resting: () => !working,
+    startWork: async (t) => { jobs.push(['start', t]); }, steerWork: async (t) => { jobs.push(['steer', t]); }, extendWork: async (t) => { jobs.push(['extend', t]); },
+    capture: async () => null,
+  });
+  await live.begin();
+  for (const t of ['open a', 'open a chrome', 'open a chrome and search for']) live.partial(t);
+  await new Promise((r) => setTimeout(r, 90));
+  assert.equal(jobs.length, 0, 'half-heard words start nothing');
+  await live.final('search the web for cheap flights to mumbai tomorrow morning');
+  live.workDone();
+  await live.listen();
+  await live.final('open the files app');
+  assert.deepEqual(jobs.map((j) => j[0]), ['start', 'start'], 'the next request is a new one, however short');
+  await live.listen();
+  await live.final('what is the battery level');
+  assert.equal(jobs.at(-1)[0], 'steer', 'said while the last one still runs: it takes over');
+  // A finished request queued behind another keeps the newer one's words.
+  live.workDone({ more: true });
+  assert.equal(live.started, 'what is the battery level');
+  working = true; live.workDone();
+  await new Promise((r) => setTimeout(r, 90));
+  assert.equal(live.on, true, 'the screen session stays while something still needs it');
+  working = false;
+  await new Promise((r) => setTimeout(r, 90));
+  assert.equal(live.on, false, 'and closes once things are quiet, so the screen is not recorded all day');
+}
+
+assert.equal(liveDecision({ started: 'open chrome and search for flights', text: "Okay, that's really great work", done: true }), 'hold', 'praise does not stop the work');
 
 console.log('live: ok');

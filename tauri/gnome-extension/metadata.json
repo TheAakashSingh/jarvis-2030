@@ -1,0 +1,8 @@
+{
+  "uuid": "jarvis@singhjitech.com",
+  "name": "Jarvis windows",
+  "description": "Tells the Jarvis app on this computer which windows are open, where they are and which one is in front, and brings one forward when asked. GNOME on Wayland gives apps no other way to know.",
+  "shell-version": ["46", "47", "48", "49", "50"],
+  "url": "https://singhjitech.com",
+  "version-name": "1.0"
+}
