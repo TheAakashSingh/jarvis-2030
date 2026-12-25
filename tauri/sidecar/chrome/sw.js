@@ -10,7 +10,10 @@ async function connect() {
   if (port) return;
   const p = chrome.runtime.connectNative(HOST);
   port = p;
-  p.onMessage.addListener((m) => { retry = 0; badge(true); run(m).then((result) => post({ id: m.id, result }), (e) => post({ id: m.id, error: String(e?.message ?? e) })); });
+  p.onMessage.addListener((m) => {
+    if (m.op === 'lost') { badge(false); letGo(); return; } // Jarvis closed; the helper waits for it to be back
+    retry = 0; badge(true); run(m).then((result) => post({ id: m.id, result }), (e) => post({ id: m.id, error: String(e?.message ?? e) }));
+  });
   p.onDisconnect.addListener(() => {
     void chrome.runtime.lastError;
     if (port === p) port = null;

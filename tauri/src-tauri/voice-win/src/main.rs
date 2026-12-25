@@ -158,13 +158,14 @@ const TAP_LIMIT: f64 = 0.25;
 // A release must last this long to count, so one glitchy frame of key state can't end a session.
 const RELEASE_DEBOUNCE: f64 = 0.09;
 const PAUSE_ENDS: f64 = 1.5;
-const LIVE_PAUSE: f64 = 3.5;
+const LIVE_PAUSE: f64 = 1.8;
 const MAX_SESSION: f64 = 60.0;
 const LIVE_SESSION: f64 = 24.0 * 60.0 * 60.0;
 // Keep the mic open a moment after release so a word said while letting go isn't clipped.
 const TAIL: f64 = 0.3;
 const FINAL_TIMEOUT: f64 = 30.0;
-const READ_EVERY: f64 = 0.8;
+/// Between two readings of what's been said so far: this, or longer when a reading takes longer (see maybe_read).
+const READ_EVERY: f64 = 0.2;
 // Always-on Live keeps the mic open for hours. Idle sound is only a short preroll, otherwise the take
 // grows without bound and every live read tries to transcribe minutes of room noise.
 const LIVE_PREROLL: f64 = 0.8;
@@ -244,6 +245,8 @@ struct Voice {
     engine_error: Option<String>,
     reading: bool,
     read_at: f64,
+    /// How long the last reading took, in seconds.
+    read_took: f64,
     read_len: usize,
     // How much of the take had come in when its words last changed.
     heard_len: usize,
@@ -305,6 +308,7 @@ impl Voice {
             engine_error: None,
             reading: false,
             read_at: 0.0,
+            read_took: 0.0,
             read_len: 0,
             heard_len: 0,
             tail_until: None,
@@ -583,12 +587,13 @@ impl Voice {
         if self.speaking_deaf() {
             return;
         }
-        let every = if self.live_on { 0.25 } else { READ_EVERY };
+        // The computer gets a rest as long as half of what the last reading took, so a slow one isn't kept fully busy.
+        let every = (self.read_took * 1.5).clamp(READ_EVERY, 1.2);
         if !self.spoke || self.reading || now - self.read_at < every {
             return;
         }
         let audio = self.buf.lock().unwrap().clone();
-        if audio.len() < RATE as usize / 2 || audio.len() < self.read_len + RATE as usize * 3 / 10 {
+        if audio.len() < RATE as usize / 2 || audio.len() < self.read_len + RATE as usize / 5 {
             return;
         }
         self.read_at = now;
@@ -628,6 +633,9 @@ impl Voice {
             return;
         }
         if !last {
+            if self.reading {
+                self.read_took = self.now() - self.read_at;
+            }
             self.reading = false;
         }
         if self.speaking_deaf() {

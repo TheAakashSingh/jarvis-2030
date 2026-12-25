@@ -80,6 +80,8 @@ export const PAGE = String.raw`(() => {
     }
     // The same link twice (a picture and its title) is one target.
     if (hits.length > 1 && hits.every((e) => e.href && e.href === hits[0].href)) hits = [hits[0]];
+    // Two messages open: the one with the cursor in it.
+    if (hits.length > 1) { const d = document.activeElement?.closest?.('[role=dialog],form,table'), v = d ? hits.filter((e) => d.contains(e)) : []; if (v.length === 1) hits = v; }
     if (hits.length > 1) { const v = hits.filter(inView); if (v.length === 1) hits = v; }
     return hits;
   };
@@ -95,7 +97,10 @@ export const PAGE = String.raw`(() => {
     read({ max = 120 } = {}) {
       J.els.clear(); J.n = 0;
       const list = [];
-      for (const e of all(CLICK)) {
+      // What is open on top (a message being written, a dialog) comes first, then fields: on a busy page the list ends
+      // long before it reaches them, and what matters most was never seen.
+      const top = (e) => (e.closest?.('[role=dialog],[role=alertdialog],[aria-modal=true],dialog') ? 0 : e.matches?.(FIELD) ? 1 : 2);
+      for (const e of all(CLICK).map((e, i) => ({ e, i, t: top(e) })).sort((a, b) => a.t - b.t || a.i - b.i).map((x) => x.e)) {
         if (list.length >= max || !shown(e)) continue;
         const l = label(e); if (!l) continue;
         const id = ++J.n; J.els.set(id, e);
@@ -146,6 +151,30 @@ export const PAGE = String.raw`(() => {
       J.last = e; return { ...about(e), native: /^(date|time|month|week|datetime-local|color|range)$/.test(e.type) };
     },
     put(v) { const e = J.last; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(e, v); e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); return true; },
+    /** Puts the cursor in a field without touching what's in it (before a mail's signature, after a text field's text). */
+    enter(a) {
+      const p = pick(a, FIELD); if (p.error) return p;
+      const e = p.e; if (secret(e)) return { error: 'That is a password or card field: only the user types in it.', secret: true };
+      e.focus();
+      if (e.isContentEditable) { const s = getSelection(), r = document.createRange(); r.setStart(e, 0); r.collapse(true); s.removeAllRanges(); s.addRange(r); }
+      J.last = e; return about(e);
+    },
+    /** Goes to an open, still empty new message, if there is one. */
+    blankMail() {
+      const f = all('[aria-label="To recipients"],input[name=subjectbox]').filter(shown).find((e) => { const d = e.closest('[role=dialog],form,table') ?? document.body; return ![...d.querySelectorAll('input[name=subjectbox],[aria-label="To recipients"]')].some((x) => x.value) && !d.querySelector('[role=option][data-hovercard-id],[email]'); });
+      if (!f) return false; f.focus(); return true;
+    },
+    /** The field with the cursor, remembered so typing never spills into another one. */
+    here(a) {
+      let e = document.activeElement; while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
+      while (e?.tagName === 'IFRAME') { try { e = e.contentDocument.activeElement; } catch { return { error: 'The cursor is in a part of this page I can\'t type in.' }; } }
+      if (!e || !(e.isContentEditable || /^(INPUT|TEXTAREA)$/.test(e.tagName))) return { error: 'There is no cursor in a text field on this page. Click where the words should go.' };
+      if (secret(e)) return { error: 'That is a password or card field: only the user types in it.', secret: true };
+      if (a.same && J.last !== e) return { error: 'The cursor moved to another field, so I stopped typing.' };
+      J.last = e; return about(e);
+    },
+    /** The suggestions showing under a field. */
+    hints() { return all('[role=option]').filter(shown).map((e) => { const id = ++J.n; J.els.set(id, e); return { id, label: label(e).slice(0, 120) }; }).filter((h) => h.label); },
     took() { const e = J.last; return !e?.isConnected ? null : e.isContentEditable ? text(e) : String(e.value ?? ''); },
     choose(a) {
       const p = pick(a, FIELD); if (p.error) return p;
@@ -221,7 +250,7 @@ export function onScreen(p, win) {
   if (top < 0 || top > 320 || Math.abs(ow - win[2]) > 40) return null;
   return [win[0] + p.x * z, win[1] + top + p.y * z];
 }
-export function createBrowser({ profile, chrome = null, args = [], WebSocketImpl = globalThis.WebSocket, env = process.env, log = () => {}, link = null, aim = null } = {}) {
+export function createBrowser({ profile, chrome = null, args = [], WebSocketImpl = globalThis.WebSocket, env = process.env, log = () => {}, link = null, aim = null, separate = () => true } = {}) {
   let conn = null, starting = null, current = null, listening = null;
   const sessions = new Map(); // targetId → { id, ctx }
   const portFile = path.join(profile, 'DevToolsActivePort');
@@ -233,6 +262,8 @@ export function createBrowser({ profile, chrome = null, args = [], WebSocketImpl
     return connect(`ws://127.0.0.1:${port}${where}`, WebSocketImpl).catch(() => null);
   }
   async function start() {
+    // Theirs or none: a second Chrome with nothing of theirs in it is never opened behind their back.
+    if (!separate()) throw new Error("Your Chrome isn't connected to me right now.");
     let c = await attachRunning();
     if (!c) {
       const bin = chrome ?? findChrome(env);
@@ -264,7 +295,7 @@ export function createBrowser({ profile, chrome = null, args = [], WebSocketImpl
   const up = async () => {
     const own = await link?.(); // their own Chrome, whenever it's connected
     if (own) { if (conn !== own) await use(own); return own; }
-    if (conn?.open && !conn.own) return conn; starting ??= start().finally(() => { starting = null; }); return starting;
+    if (conn?.open && !conn.own && separate()) return conn; starting ??= start().finally(() => { starting = null; }); return starting;
   };
   const pages = async () => (await conn.send('Target.getTargets')).targetInfos.filter((t) => t.type === 'page' && !/^(devtools|chrome-extension):/.test(t.url));
 
@@ -304,6 +335,8 @@ export function createBrowser({ profile, chrome = null, args = [], WebSocketImpl
     // Their own Chrome says which tab is in front, so none has to be opened up to find out.
     const front = list.find((t) => t.show === 'focus');
     if (front) { current = front.targetId; return session(current); }
+    // Never by trying each tab: a sleeping one takes seconds to answer, and there can be dozens (25 Dec: 17 s to open).
+    if (conn.own) { current = (list.find((t) => t.targetId === current) ?? list.find((t) => t.show === 'visible') ?? list[0]).targetId; return session(current); }
     const looks = new Map();
     const look = async (t) => { if (!looks.has(t.targetId)) looks.set(t.targetId, await session(t.targetId).then((s) => (s.dialog ? 'focus' : evalIn(s, "document.hasFocus() ? 'focus' : document.visibilityState"))).catch(() => 'hidden')); return looks.get(t.targetId); };
     const cur = list.find((t) => t.targetId === current);
@@ -349,11 +382,30 @@ export function createBrowser({ profile, chrome = null, args = [], WebSocketImpl
     get running() { return !!conn?.open; },
     async open(url = null, { newTab = false } = {}) {
       await up();
+      if (conn.own) {
+        // Straight there: the tab in front isn't touched (it may be asleep, or one of Chrome's own pages).
+        const list = await pages(), front = list.find((t) => t.show === 'focus') ?? list.find((t) => t.show === 'visible');
+        if (!url && front) { current = front.targetId; await conn.send('Target.activateTarget', { targetId: current }); return { title: front.title, url: front.url }; }
+        if (!front || newTab || !/^(about:blank|chrome:\/\/(newtab|new-tab-page)\/?)$/.test(front.url)) {
+          current = (await conn.send('Target.createTarget', { url: url ?? 'chrome://newtab/' })).targetId;
+          if (!url) return { title: 'New Tab', url: 'chrome://newtab/' };
+          const s = await session(current); await settle(s);
+          const at = await where(s);
+          if (/^chrome-error:/.test(at.url)) throw new Error(`Couldn't open ${url}. Check the address or the internet connection.`);
+          return at;
+        }
+      }
       let s = await tab();
       if (url) {
         const now = await where(s);
         if (newTab || !/^(about:blank|chrome:\/\/(newtab|new-tab-page)\/?)$/.test(now.url)) { const { targetId } = await conn.send('Target.createTarget', { url }); current = targetId; s = await session(targetId); } else {
           const r = await conn.send('Page.navigate', { url }, s.id); s.ctx = null;
+          // Chrome that is still starting can drop this: then the page gets a tab of its own.
+          if (conn.own) {
+            let went = false;
+            for (let i = 0; i < 12 && !went; i++) { went = !/^(about:blank|chrome:\/\/|$)/.test((await where(s)).url); if (!went) await sleep(100); }
+            if (!went) { const { targetId } = await conn.send('Target.createTarget', { url }); current = targetId; s = await session(targetId); }
+          }
           if (r.errorText) throw new Error(`Couldn't open ${url} (${r.errorText.replace(/^net::/, '')}).`);
         }
         await settle(s);
@@ -404,6 +456,18 @@ export function createBrowser({ profile, chrome = null, args = [], WebSocketImpl
       const bare = (v) => flat(v).toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
       if (got != null && flat(got) !== flat(want) && bare(got) !== bare(want)) throw new Error(`"${f.label}" didn't take the text: it now says "${flat(got).slice(0, 80)}".`);
       return f;
+    },
+    async enter(a) { return call(await tab(), 'enter', a); },
+    async blankMail() { return call(await tab(), 'blankMail'); },
+    async hints() { return call(await tab(), 'hints'); },
+    /** Types where the cursor is, on `again` only if it's still in the same field. */
+    async insert(text, { again = false } = {}) {
+      const s = await tab(); blocked(s); await call(s, 'here', { same: again });
+      await conn.send('Input.insertText', { text }, s.id);
+    },
+    async erase(n) {
+      const s = await tab(); blocked(s); await call(s, 'here', { same: true });
+      for (let i = 0; i < Math.min(n, 400); i++) await press(s, 'backspace');
     },
     async choose(a, option) {
       const s = await tab(), r = await call(s, 'choose', { ...a, option });

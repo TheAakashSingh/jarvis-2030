@@ -74,8 +74,10 @@ import { DUTY_MINS, DEFAULT_DUTY_MINS, canDutyTick, dutyCooldown, dutyKindPatter
 import { allows as trustAllows, clearDeny, deny as trustDeny, denied as trustDenied, listTrust, record as trustRecord, trustedCount } from './trust.mjs';
 import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { addressOnly, createLive, heardSelf } from './live.mjs';
+import { createStream } from './stream.mjs';
+import { createDoer } from './doer.mjs';
 import { matchInstant } from './instant.mjs';
-import { createLink, installLink } from './chromelink.mjs';
+import { createLink, installLink, chromeProfiles, rightProfile } from './chromelink.mjs';
 import { QUICK_BUDGET, QUICK_TOOLS, QUICK_TURNS, isQuick, quickSystem } from './quick.mjs';
 import { createRealtime, isLiveApiKey } from './realtime.mjs';
 import { showTrayIcon } from './wintray.mjs';
@@ -901,7 +903,7 @@ let turnVoice = null;
 let live = null; // Live session (live.mjs): frames and partial speech. Set up after the tools exist.
 const liveOn = () => config.liveMode !== false && VOICE_OK && !!config.voice;
 let chromeLink = null; // their own Chrome, connected further down
-const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn, liveWatch, seedLiveShot, browse, browsing } = createTools({
+const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn, liveWatch, seedLiveShot, browse, browsing, page, appNames, useProfile } = createTools({
   chromeLink: () => chromeLink,
   lookNow: async () => (config.privacy || !seesModel(config.provider, config.model) ? null : (await new Promise((r) => setTimeout(r, 250)), await grabLiveFrame())),
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
@@ -1015,6 +1017,51 @@ async function runInstant(hit) {
     return false;
   }
 }
+// ---------- doing it while they're still talking (stream.mjs, doer.mjs) ----------
+const doer = LINUX ? createDoer({
+  browse, page, hands, browsing,
+  useProfile: async (n) => { const email = await useProfile(n); if (email) { config.chromeProfile = email; saveConfig(); } return email; },
+  tool: (name, args, ctx) => tools.find((t) => t.name === name).execute(args, ctx ?? { toolCallId: 'spoken' }),
+  instant: (hit) => runInstant(hit), note: (text) => ui({ kind: 'say', text, mood: 'calm' }),
+}) : null;
+const stream = doer ? createStream({
+  run: (s, o) => { stir(); return doer.run(s, o); }, typer: doer.typer,
+  context: () => ({ ...doer.context(), apps: appNames() }),
+  onStep: (e) => { logLine('spoken_step', e); if (!e.error) stayOpen(); },
+}) : null;
+if (LINUX) appNames();
+const streamOn = () => !!stream && config.liveMode !== false && !!config.allowActions && !!config.onboarded && !onboarding && !intro && !config.privacy;
+// After something said is done, the mic stays open a little longer, so "write a mail" can follow "open Gmail" with no
+// "Jarvis" in between. It closes by itself.
+let openTimer = null, lastWords = 0;
+function stayOpen(ms = 12_000) {
+  if (alwaysListen()) return;
+  if (!openTimer) send({ type: 'live_mode', on: true });
+  clearTimeout(openTimer);
+  openTimer = setTimeout(() => {
+    if (Date.now() - lastWords < 3000 || busy) { return stayOpen(4000); }
+    openTimer = null;
+    if (!alwaysListen()) send({ type: 'live_mode', on: false });
+  }, ms);
+  openTimer.unref?.();
+}
+/** The finished words. True when they're dealt with (done already, or handed to the model with what's left). */
+async function finishSpoken(said) {
+  if (!streamOn()) return false;
+  const r = await stream.done(said);
+  const did = r.did.map((s) => s.src).filter(Boolean);
+  // How what's left begins, so a way of asking that isn't understood yet can be added (never what a message says).
+  logLine('spoken_done', { steps: did.length, rest: r.rest.length, starts: r.rest.split(/\s+/).slice(0, 4).join(' ') || undefined, error: r.error ? String(r.error.message).slice(0, 160) : undefined });
+  if (!did.length && !r.error) return false; // nothing here for it: the model, as before
+  live?.workDone();
+  if (r.error && /said no/i.test(r.error.message)) return true;
+  if (r.error && !r.rest.trim()) { say(r.error.message, 'concerned'); return true; }
+  if (r.error || r.rest.trim()) {
+    const why = r.error ? ` "${r.step?.src ?? ''}" went wrong: ${String(r.error.message).slice(0, 300)}` : '';
+    enqueue(r.rest, { interrupt: true, image: takeSnap(), byVoice: true, note: `They said: "${said}". Already done while they spoke: ${did.length ? did.join('; ') : 'nothing'}.${why} Do only what's left, from what is on the screen now; never repeat what's done.` });
+  }
+  return true;
+}
 live = createLive({
   startWork: async (text, frame) => {
     // Local Live owns the turn. GPT-Live was connecting and then dropping every partial and final, so Jarvis heard
@@ -1065,8 +1112,9 @@ if (LINUX) {
   try {
     const socket = path.join(process.env.XDG_RUNTIME_DIR || os.tmpdir(), 'jarvis-chrome.sock');
     installLink({ dir: path.join(HOME, 'Jarvis'), socket });
-    chromeLink = createLink({ socket, log: (m) => logLine('chrome_link', { error: m }), onChange: (n) => { if (n && !config.chromeLinked) { config.chromeLinked = true; saveConfig(); } logLine('chrome_link', { profiles: n }); panel(); } });
-    chromeLink.used = () => !!config.chromeLinked;
+    chromeLink = createLink({ socket, log: (m) => logLine('chrome_link', { error: m }), onChange: (n) => { logLine('chrome_link', { profiles: n }); panel(); } });
+    chromeLink.all = () => chromeProfiles(HOME);
+    chromeLink.wanted = () => config.chromeProfile ?? '';
     chromeLink.start().catch((e) => logLine('chrome_link', { error: String(e.message) }));
   } catch (e) { logLine('chrome_link', { error: String(e?.message ?? e) }); }
 }
@@ -1409,6 +1457,12 @@ const REPLY_MAX_TOKENS = 16_000;
 let credsAccountId;
 // The fast lane (quick.mjs): this request is about the screen, so it goes with a short prompt and few tools.
 let quickTurn = false;
+// Which of their Chrome profiles Jarvis can work in, said plainly on the Status page.
+const chromeText = () => {
+  const all = chromeProfiles(HOME), has = all.filter((p) => p.has), without = all.filter((p) => !p.has).map((p) => p.name);
+  if (!has.length) return 'No profile has the Jarvis extension. Add it: chrome://extensions, Developer mode, Load unpacked, the "Jarvis for Chrome" folder in ~/Jarvis';
+  return `Closed: I'll open ${rightProfile(all, config.chromeProfile).name} when needed.${without.length ? ` No Jarvis extension in: ${without.join(', ')}` : ''}`;
+};
 const quickPrompt = () => quickSystem({ name: lookName(), user: userName, voice: VOICE_ON(), platform: PLATFORM, actions: !!config.allowActions, chrome: chromeLink?.current() ? `It works in ${userName}'s own Chrome.` : '' });
 const requestBudget = () => Math.min(quickTurn ? QUICK_BUDGET : config.lite ? LITE_BUDGET : BUDGET_CAP, getContextWindow(config.model, { provider: config.provider, ...(agentRoute === 'api' && credsAccountId ? { accountId: credsAccountId } : {}) }) * 0.5);
 // Claude Code's session for this conversation, so a rebuilt agent continues it instead of starting over.
@@ -2871,7 +2925,7 @@ function healthState() {
       text: !VOICE_ON() ? 'Text only' : tts().id === 'kokoro' ? `Kokoro, ${({ off: 'starts on first use', loading: 'loading', ready: 'ready', failed: `stopped${k.lastError ? `: ${k.lastError}` : ''}` })[k.state] ?? k.state}` : `${tts().name}${speech.on ? '' : ': no key'}` },
     { id: 'ears', label: 'Hearing', level: !VOICE_OK ? 'warn' : voiceReady() ? 'ok' : voiceModel.status === 'error' ? 'bad' : 'warn',
       text: !VOICE_OK ? 'No microphone helper on this computer' : voiceReady() ? `Ready${config.wakeWord ? `, wake word "Hey ${wakeName(config)}"` : ''}` : `Speech model ${voiceModel.status}` },
-    ...(LINUX ? [{ id: 'chrome', label: 'Chrome', level: chromeLink?.current() ? 'ok' : 'warn', text: chromeLink?.current() ? `Your own Chrome: ${chromeLink.profiles().map((p) => p.email).join(', ')}` : 'Using a separate Chrome. To use yours: chrome://extensions, turn on Developer mode, Load unpacked, pick the "Jarvis for Chrome" folder in ~/Jarvis' }] : []),
+    ...(LINUX ? [{ id: 'chrome', label: 'Chrome', level: chromeLink?.current() ? 'ok' : 'warn', text: chromeLink?.current() ? `Your own Chrome: ${chromeLink.profiles().map((p) => p.email).join(', ')}` : chromeText() }] : []),
     { id: 'live', label: 'Live', level: config.liveMode === false ? 'warn' : 'ok',
       text: config.liveMode === false ? 'Off: I wait until you finish talking' : gpt?.active ? 'On: GPT-Live is hearing and talking; desktop work goes through Jarvis' : live?.on ? 'On: seeing and acting while you talk' : 'On: I start while you talk and keep looking while I click' },
     { id: 'hands', label: 'Hands', level: !HANDS_OK ? 'warn' : LINUX && SESSION === 'wayland' && !WL_ALLOWED() ? 'warn' : 'ok',
@@ -3022,6 +3076,7 @@ function onVoice(m) {
   if (m.type === 'voice_state') { voiceBusy = m.state === 'listening' || m.state === 'processing'; stir(); }
   if (m.type === 'voice_state' && m.state === 'listening') {
     listenPaused = false;
+    if (streamOn()) doer.look().catch(() => {});
     const liveBusy = liveOn() && (busy || live?.on);
     if (!liveBusy) interruptQuietly('listening');
     speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); // talking over it stops the voice, not Live work
@@ -3035,6 +3090,12 @@ function onVoice(m) {
   else if (m.type === 'live_pcm') {
     if (gpt?.active) gpt.appendPcm(m.data);
     else if (gptPending) pcmHold.push(m.data);
+  }
+  else if (m.type === 'voice_partial' && streamOn() && !(speech.playing?.() || Date.now() < deafUntil || addressOnly(m.text) || heardSelf(m.text, lastSpoken))) {
+    lastWords = Date.now();
+    if (busy) return; // the model is at work: their words wait for the end, as a change to it
+    stream.hear(m.text);
+    if (liveOn() && live?.on) live.partial(m.text);
   }
   else if (m.type === 'voice_partial' && liveOn() && live?.on) {
     // Linux does not mute the speakers, so Live would otherwise hear Jarvis and steer itself.
@@ -3052,7 +3113,7 @@ function onVoice(m) {
     if (addressOnly(said) || heardSelf(said, lastSpoken)) return;
     // "Stop" on its own: stop what's running, but keep listening for the wake word.
     if ((busy || speech.playing?.()) && /^(?:(?:hey\s+)?jarvis[,\s]+)?(?:stop|stop it|stop that|cancel|cancel that|never ?mind)[.!]*$/i.test(said)) {
-      interruptQuietly('stop word'); speech.stop(); live?.workDone();
+      stream?.reset(); interruptQuietly('stop word'); speech.stop(); live?.workDone();
       return;
     }
     if (/^(?:please\s+)?(?:stop listening|stop hearing(?: me)?|go quiet|that's enough)[.!]*$/i.test(said)) {
@@ -3064,6 +3125,7 @@ function onVoice(m) {
       return;
     }
     (async () => {
+      if (!m.area?.file && (!busy || stream?.active) && await finishSpoken(said)) return;
       if (liveOn() && live?.on && !m.area?.file) {
         const d = await live.final(said);
         if ((d === 'wait' || d === 'off') && !busy && !addressOnly(said) && (said.length >= 8 || matchInstant(said, lastInstant))) onSpoken(said, m.area);
@@ -3076,6 +3138,7 @@ function onVoice(m) {
   else if (m.type === 'voice_lang') { langInfo = { id: String(m.id ?? ''), engine: String(m.engine ?? ''), online: !!m.online }; logLine('speech_lang', langInfo); panel(); }
   else if (m.type === 'voice_error') {
     if (m.code === 'nothing_heard') live?.heardNothing();
+    if (m.code === 'nothing_heard') stream?.reset();
     if (m.code === 'nothing_heard' && snap) { snap.waitingVoice = false; return; }
     if (m.code === 'nothing_heard' && liveOn() && live?.on) return;
     if (m.code === 'model_missing') startVoiceDownload();
