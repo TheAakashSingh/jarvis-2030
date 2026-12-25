@@ -96,6 +96,11 @@ assert.match(await findFiles('x', { embedder, indexFile: path.join(tmp, 'none.js
 
 // ---- routines ----
 assert.equal(checkStep({ open: 'code' }), null);
+{
+  const src = (await import('node:fs')).readFileSync(new URL('../moretools.mjs', import.meta.url), 'utf8');
+  assert.equal(/z\.any\(/.test(src), false, 'OpenAI rejects a routine step value with no type');
+  assert.match(src, /value: z\.union\(\[z\.number\(\), z\.string\(\)\]\)/, 'routine system values are a number or a string');
+}
 assert.match(checkStep({ fly: 1 }), /each step is one of/);
 assert.match(checkStep({ wait: 600 }), /1 to 60/);
 const rt = createRoutines({ file: path.join(tmp, 'routines.json') });

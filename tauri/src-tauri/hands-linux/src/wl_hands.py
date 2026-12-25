@@ -6,6 +6,7 @@
 #            {"op": "type", "text": "hi"}, {"op": "scroll", "axis": 0, "steps": 1}]}  ->  {"ok": true} | {"ok": false, "error": "..."}
 # The desktop asks the user once ("Allow remote interaction?"); the portal's restore token (persist_mode 2) is kept so
 # it isn't asked again. Closes itself after a quiet while; the next request starts it again.
+import fcntl
 import json
 import os
 import random
@@ -154,6 +155,10 @@ def run_op(op):
             time.sleep(0.02)
             call('NotifyPointerButton', '(oa{sv}iu)', b, 0)
             time.sleep(0.04)
+    elif kind == 'down':
+        call('NotifyPointerButton', '(oa{sv}iu)', BTN.get(int(op.get('button', 1)), 0x110), 1)
+    elif kind == 'up':
+        call('NotifyPointerButton', '(oa{sv}iu)', BTN.get(int(op.get('button', 1)), 0x110), 0)
     elif kind == 'scroll':
         call('NotifyPointerAxisDiscrete', '(oa{sv}ui)', int(op.get('axis', 0)), int(op.get('steps', 1)))
     elif kind == 'key':
@@ -195,6 +200,12 @@ def handle(line):
 
 
 def serve():
+    lock_path = SOCK + '.lock'
+    lock_f = open(lock_path, 'w')
+    try:
+        fcntl.flock(lock_f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os._exit(0)
     try:
         os.unlink(SOCK)
     except OSError:

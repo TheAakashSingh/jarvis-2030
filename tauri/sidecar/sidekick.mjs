@@ -73,10 +73,13 @@ import { ALERT_KINDS, DEFAULT_ALERTS, createAlerts } from './alerts.mjs';
 import { DUTY_MINS, DEFAULT_DUTY_MINS, canDutyTick, dutyCooldown, dutyKindPattern, dutyQuiet, dutyRunText, listenDutyMins, pickDutyCandidate } from './duty.mjs';
 import { allows as trustAllows, clearDeny, deny as trustDeny, denied as trustDenied, listTrust, record as trustRecord, trustedCount } from './trust.mjs';
 import { createSecrets, retryLoad, runInput } from './secrets.mjs';
+import { addressOnly, createLive, heardSelf } from './live.mjs';
+import { instantOnPartial, matchInstant } from './instant.mjs';
+import { createRealtime, isLiveApiKey } from './realtime.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
 import { canCircle, canSnap, cleanMics, highlightChord, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
-import { openAuth, accountKeys, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from './providers.mjs';
+import { openAuth, accountKeys, fallbackModel, keyCards, keyKinds, modelSees, seesImages, signInCards } from './providers.mjs';
 import { OLLAMA, connectLocal, contextNote, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, serverFor, serverList, syncLocal as syncServers, withWindow } from './local.mjs';
 import { activityLogs, buildReport, redact, reportDir, reportName, reveal, run, scrubConfig, tail } from './diagnostics.mjs';
 import { detailsText, explain } from './errors.mjs';
@@ -123,7 +126,8 @@ const ui = (msg) => {
   send({ type: 'ui', msg });
 };
 const ob = (msg) => send({ type: 'onboard', msg });
-const say = (text, mood) => (onboarding ? ob({ kind: 'say', text, mood }) : ui({ kind: 'say', text, mood }));
+let lastSpoken = '';
+const say = (text, mood) => { lastSpoken = String(text ?? ''); return onboarding ? ob({ kind: 'say', text, mood }) : ui({ kind: 'say', text, mood }); };
 const sayOut = say;
 
 const VERSION = process.env.JARVIS_VERSION || '0.0.0';
@@ -147,7 +151,7 @@ const OAUTH = {
 const PROVIDER_LABELS = { ...Object.fromEntries(AUTH_PROVIDERS.map((p) => [p.value, p.label])), local: 'Local models' };
 // What a sign-in is called (the product), where the provider's label is the company.
 const SIGNIN_NAMES = { anthropic: 'Claude', openai: 'ChatGPT' };
-const MENU_PROVIDERS = ['anthropic', 'openai', ...AUTH_PROVIDERS.map((p) => p.value), 'local'].filter((v, i, a) => a.indexOf(v) === i && v !== 'gemini');
+const MENU_PROVIDERS = ['anthropic', 'openai', ...AUTH_PROVIDERS.map((p) => p.value), 'local'].filter((v, i, a) => a.indexOf(v) === i);
 const FAST = { anthropic: 'claude-haiku-5-5', openai: 'gpt-6-luna', deepseek: 'deepseek-flash' };
 
 // ---------- config ----------
@@ -179,6 +183,7 @@ const DEFAULTS = {
   alerts: { ...DEFAULT_ALERTS }, // proactive spoken alerts (alerts.mjs): meeting soon, command fail, battery, disk
   dutyOn: false, // Duty Officer: propose work on a timer, ask before changes
   dutyMins: DEFAULT_DUTY_MINS, // minutes between Duty looks
+  liveMode: true, // Live: act while they talk, see while clicking, steer mid-action. Classic still answers when this is off.
 };
 const LINUX = process.platform === 'linux';
 // Linux: "x11" or "wayland" (the app says which). Wayland keeps apps from seeing the pointer over other apps and
@@ -397,7 +402,7 @@ const toolArgs = new Map();
 // ---------- privacy: no listening, no screen, until it's turned off ----------
 function setPrivacy(on) {
   if (!!config.privacy === !!on) return;
-  if (on) { config.privacyVoice = config.voice; config.voice = false; if (liveWatch?.on) liveWatch.stop(); }
+  if (on) { config.privacyVoice = config.voice; config.voice = false; if (liveWatch?.on) liveWatch.stop(); live?.stop(); }
   else config.voice = config.privacyVoice ?? config.voice;
   config.privacy = !!on;
   saveConfig(); voiceConfig(); menu(); panel();
@@ -784,14 +789,17 @@ const refreshCodex = () => probeCodex(resolveCodex()).then((st) => { const was =
 const crewRunnable = (p, id) => (p === 'codex' ? codexState.ok && codexModels(codexState).some((m) => m.id === id) : runnableSpec(p, id));
 const hybridActive = () => !!config.hybrid && hybridOn(config.heavy);
 const runnableSpec = (p, id) => canRun(p, id) || (p === 'local' && !!signedIn.get('local') && !!parseLocalModelId(id ?? ''));
+const seesModel = (p, id) => modelSees(p, id, getModel(id));
 const modelName = (id) => getModel(id)?.name ?? id;
 const pickOf = (provider, model, slot) => ({ provider, model, spec: `${provider}:${model}`, slot });
 const defaultSpecPick = () => { const d = defaultPick ?? { provider: config.provider, model: config.model }; return pickOf(d.provider, d.model, 'default'); };
 /** The default, then the backups they set, in order: the models a request falls back through. */
-function chainOrder() {
+function chainOrder({ vision = false } = {}) {
   const out = [defaultSpecPick()];
   if (config.backups) (config.fallbacks ?? []).slice(0, 2).forEach((s, i) => { const h = parseSpec(s); if (h && runnableSpec(h.provider, h.model)) out.push(pickOf(h.provider, h.model, `backup${i + 1}`)); });
-  return out;
+  if (!vision) return out;
+  const seeing = out.filter((p) => seesModel(p.provider, p.model));
+  return seeing.length ? seeing : out;
 }
 const slotOf = (spec) => chainOrder().find((c) => c.spec === spec)?.slot ?? JOB_KINDS.find((j) => parseSpec(config.heavy?.[j.kind])?.spec === spec)?.kind ?? null;
 /** The models that can run right now, for naming one in a request. */
@@ -828,7 +836,7 @@ function armRestore() {
  * Before a turn: pick the model it runs on and say what handoff note (if any) it needs: { reason, from, kind, untilText }
  * or null. `text` is what they said; system lines ("(Reminder…)") and chit-chat never switch anything.
  */
-function routeForTurn(text) {
+function routeForTurn(text, { vision = false } = {}) {
   const t = String(text ?? ''), system = !t || t.startsWith('(');
   const dflt = defaultSpecPick(), prev = routed?.spec ?? dflt.spec, prevSlot = routed?.slot ?? 'default';
   turnNamed = null;
@@ -846,7 +854,8 @@ function routeForTurn(text) {
     }
   }
   if (want) want.slot = want.slot ?? slotOf(want.spec);
-  const { pick, skipped } = firstFree([want, ...chainOrder()], limits);
+  if (vision && want && !seesModel(want.provider, want.model)) want = null;
+  const { pick, skipped } = firstFree([want, ...chainOrder({ vision })], limits);
   if (!pick) { routeBack(); return null; } // everything is at its limit: the default will say so when it fails
   const wanted = !!want && pick.spec === want.spec;
   if (wanted && pick.spec !== dflt.spec) { stickyPick = { ...pick, why }; stickyUntil = Date.now() + STICKY_MS; routeTo(pick); armRestore(); }
@@ -890,7 +899,9 @@ const userName = (() => {
 // ---------- tools ----------
 // The open request's voice, if replies are spoken: draw's beat lines are said on it, in order with the reply.
 let turnVoice = null;
-const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn, liveWatch } = createTools({
+let live = null; // Live session (live.mjs): frames and partial speech. Set up after the tools exist.
+const liveOn = () => config.liveMode !== false && VOICE_OK && !!config.voice;
+const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn, liveWatch, seedLiveShot } = createTools({
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
   firedReminders: () => firedReminders,
   allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ask, openUrl, userName, phone: () => phone, watchers: () => watchers, timeline: () => timeline, privacy: () => !!config.privacy,
@@ -906,6 +917,7 @@ const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn,
   watchClicks: (on) => send({ type: 'watch_clicks', on: !!on }),
   onInkGone: (why) => logLine('ink_gone', { why }),
   askShell: (msg) => shellCall(msg),
+  liveFrame: () => live?.fresh() ?? null,
   workdir: WORKDIR, fileDir: brainDir, readOnly: rawDirs,
   pointScale: () => pointScale(config.model ?? ''),
   jobs: { changed: () => { scheduleJobs(); panel(); }, run: (id) => runJob(getJob(id), { now: true }) },
@@ -926,6 +938,154 @@ tools.push({
   parameters: z.object({}),
   execute: async () => aboutJarvis({ name: lookName(), looks: LOOKS.map(([, label]) => label), mac: MAC, linux: LINUX, snap: SNAP_OK, pointer: POINTER_OK, voice: VOICE_OK, hotkeys: HOTKEYS_OK, wake: VOICE_OK && WAKE_OK }),
 });
+
+async function grabLiveFrame() {
+  if (config.privacy) return null;
+  const file = path.join(os.tmpdir(), `jarvis-live-${process.pid}-${Date.now()}.jpg`);
+  try {
+    let res = null;
+    if (LINUX) {
+      res = await shellCall({ type: 'live_frame', file }, 12_000);
+      if (!res?.ok) res = await shellCall({ type: 'screenshot', file }, 20_000);
+    } else if (HANDS_OK) {
+      res = await hands('capture', file, 'screen', '1568').catch(() => null);
+    }
+    if (!res || res.ok === false) return null;
+    const data = (await fs.readFile(file)).toString('base64');
+    return { type: 'image', mediaType: 'image/jpeg', data, live: true, pixels: res.pixels, bounds: res.bounds ?? res.window?.bounds };
+  } catch {
+    return null;
+  } finally {
+    fs.unlink(file).catch(() => {});
+  }
+}
+const liveImage = (frame) => (frame?.data ? { type: 'image', mediaType: frame.mediaType || 'image/jpeg', data: frame.data } : null);
+const warmHands = () => {
+  if (!HANDS_OK) return;
+  const run = LINUX && SESSION === 'wayland' ? hands('ready') : hands('windows');
+  run.catch((e) => logLine('hands_ready', { error: String(e?.message ?? e).slice(0, 160) }));
+};
+let lastInstant = null, lastInstantKey = '', lastInstantAt = 0;
+async function runInstant(hit) {
+  if (!hit) return false;
+  if (hit.kind !== 'open' && !config.allowActions) return false;
+  if (hit.kind !== 'open' && !HANDS_OK) return false;
+  const key = JSON.stringify(hit);
+  if (key === lastInstantKey && Date.now() - lastInstantAt < 900) return true;
+  const t0 = Date.now();
+  try {
+    if (hit.kind === 'open') {
+      await tools.find((t) => t.name === 'open').execute({ target: hit.target });
+    } else if (hit.kind === 'scroll') {
+      await hands('act', JSON.stringify({ app: 'front', steps: [{ do: 'scroll', direction: hit.direction, amount: hit.amount }] }));
+      lastInstant = { kind: 'scroll', direction: hit.direction, amount: hit.amount, at: Date.now() };
+    } else if (hit.kind === 'key') {
+      await hands('act', JSON.stringify({ app: 'front', steps: [{ do: 'key', key: hit.key }] }));
+    } else if (hit.kind === 'move') {
+      const frame = live?.fresh();
+      const [w, h] = Array.isArray(frame?.pixels) ? frame.pixels : [1366, 768];
+      await hands('act', JSON.stringify({ app: 'front', steps: [{ do: 'move', x: Math.round(w / 2), y: Math.round(h / 2), global: true }] }));
+    } else if (hit.kind === 'click') {
+      await hands('act', JSON.stringify({ app: 'front', steps: [{ do: 'click', button: hit.button || 1, count: hit.count || 1 }] }));
+    } else if (hit.kind === 'type') {
+      await tools.find((t) => t.name === 'act_in_app').execute({ target: 'front', steps: [{ do: 'type', text: hit.text }] }, { toolCallId: 'instant' });
+    } else return false;
+    lastInstantKey = key; lastInstantAt = Date.now();
+    logLine('instant', { kind: hit.kind, ms: Date.now() - t0 });
+    say(hit.say, 'calm');
+    return true;
+  } catch (e) {
+    logLine('instant', { kind: hit.kind, error: String(e?.message ?? e).slice(0, 160) });
+    return false;
+  }
+}
+live = createLive({
+  startWork: async (text, frame) => {
+    // Local Live owns the turn. GPT-Live was connecting and then dropping every partial and final, so Jarvis heard
+    // the user and never answered (22:16–22:18).
+    if (gpt?.active || gptPending) { gpt?.close(); gptPending = false; send({ type: 'live_capture', on: false }); }
+    const instant = matchInstant(text, lastInstant);
+    if (instant && await runInstant(instant)) {
+      logLine('live_start', { chars: text.length, frame: !!frame, instant: instant.kind });
+      return;
+    }
+    if (text.trim().length < 8) return;
+    logLine('live_start', { chars: text.length, frame: !!frame });
+    enqueue(text, { interrupt: true, image: liveImage(frame) ?? takeSnap(), note: 'live', byVoice: true });
+  },
+  steerWork: async (text, frame) => {
+    if (gpt?.active) { gpt.close(); send({ type: 'live_capture', on: false }); }
+    const instant = matchInstant(text, lastInstant);
+    if (instant && await runInstant(instant)) {
+      logLine('live_steer', { chars: text.length, instant: instant.kind });
+      return;
+    }
+    if (text.trim().length < 8) return;
+    logLine('live_steer', { chars: text.length });
+    interruptQuietly('live steer');
+    speech.stop();
+    enqueue(text, { interrupt: true, image: liveImage(frame) ?? takeSnap(), note: 'live', byVoice: true });
+  },
+  extendWork: async (text, frame) => {
+    if (gpt?.active) { gpt.close(); send({ type: 'live_capture', on: false }); }
+    logLine('live_extend', { chars: text.length });
+    enqueue(`They finished saying: ${text}`, { interrupt: false, image: liveImage(frame) ?? takeSnap(), note: 'live', byVoice: true });
+  },
+  capture: grabLiveFrame,
+  show: ({ on, target }) => ui({ kind: 'watch', on, target }),
+  onStop: () => {
+    if (LINUX) send({ type: 'live_cast', on: false });
+    send({ type: 'live_capture', on: false });
+    gpt?.close();
+    ui({ kind: 'speech', stop: true });
+    if (!MAC) send({ type: 'live_mode', on: false });
+  },
+});
+let gpt = null, gptPending = false, gptWait = null;
+const pcmHold = [];
+async function openaiLiveKey() {
+  const c = await auth.getCredentials('openai').catch(() => null);
+  return isLiveApiKey(c?.accessToken) ? String(c.accessToken).trim() : null;
+}
+async function startGptLive() {
+  const key = await openaiLiveKey();
+  if (!key || !liveOn()) { gptPending = false; send({ type: 'live_capture', on: false }); return false; }
+  gptPending = true;
+  send({ type: 'live_capture', on: true });
+  gpt ??= createRealtime();
+  gpt.on('audio', (pcm) => ui({ kind: 'speech', id: 'gptlive', rate: 16_000, pcm: Buffer.from(pcm).toString('base64') }));
+  gpt.on('delegation', (ev) => { onGptDelegation(ev).catch((e) => console.error('gpt live', e)); });
+  gpt.on('error', (e) => logLine('gpt_live_error', { message: String(e?.error?.message ?? e?.message ?? e).slice(0, 160) }));
+  try {
+    await gpt.connect(key, { instructions: `You are ${lookName()}, a desktop companion on ${userName}'s computer. Speak briefly. Delegate anything that needs the screen, apps, files, typing, clicking or current information. After a delegation result, say what happened in one or two short sentences.` });
+    send({ type: 'live_capture', on: true });
+    while (pcmHold.length) gpt.appendPcm(pcmHold.shift());
+    logLine('gpt_live', { on: true });
+    gptPending = false;
+    return true;
+  } catch (e) {
+    logLine('gpt_live', { on: false, error: String(e?.message ?? e).slice(0, 160) });
+    gpt.close();
+    pcmHold.length = 0;
+    send({ type: 'live_capture', on: false });
+    gptPending = false;
+    return false;
+  }
+}
+async function onGptDelegation(ev) {
+  const id = ev?.delegation?.id;
+  if (!id || !gpt?.active) return;
+  // Local Live already started this take. A late GPT-Live handoff would ask the same thing twice.
+  if (live?.started || busy) return;
+  gpt.quiet(id);
+  const said = (gpt.input || live?.started || '').trim();
+  if (!said) { gpt.speak(id, "I didn't catch that. Say it again?"); return; }
+  gpt.progress(id, 'Working on the computer now.');
+  const frame = live?.fresh() ?? live?.frame();
+  await enqueue(said, { interrupt: true, image: liveImage(frame) ?? takeSnap(), note: 'live', byVoice: true });
+  gpt.speak(id, (lastReply || 'Done.').replace(/\s+/g, ' ').trim().slice(0, 500));
+}
+
 // Background agents (agents.mjs): each runs in its own process on the model picked when it starts.
 let turnImage = null; // the picture sent with the request being answered, for send_agent's "snap"
 const skillsUsed = new Set(); // skills followed during the request being answered (the learning pass may improve one)
@@ -1097,7 +1257,7 @@ Questions about Jarvis itself (where to find it, its menus, panel pages and sett
 ${replyStyle()}Your body does the acting: to act out a feeling, start your reply with one body tag, which is never shown: ${EMOTES.map((e) => `[${e}]`).join(' ')} (only these five). hype for a win, upset when they're dodging work, remind for something they said they'd do, motivate to get them started, wave for hello or goodbye. Most replies need no body tag.
 Lead with the answer: the fact, number, pick or result they asked for, then only the context that makes it useful, then stop. A count or total gathered over several pages, files or results: note each one's count in a few words as you go ("Page 1: two."), add those up, and check the total you lead with against the items you then name. No opener about checking, looking or searching ("Let me see…", "I found…", "I'll take a screenshot…")${VOICE_ON() ? ', apart from the one short beat before something slow' : ''}. When live watch is on, say you're looking or watching — never "taking a screenshot".
 After using a tool, never repeat what you already said; only add what's new.
-Speed: ${userName} is waiting, so get them the result in the fewest, quickest steps. Act straight away rather than announcing a plan or asking whether to start. Every tool call is a round trip: calls that don't depend on each other go in the same turn (they run in parallel), and a whole task in one act_in_app or draw call. Take the direct route: open a link (a search results page, a deep link into an app) instead of clicking through menus or typing into a search box. To point at or click something whose exact words you know (the user said them, or you've seen them), use draw or act_in_app click_text with that text right away, with no read_window or screenshot first; don't guess words you haven't seen ("the settings icon"), look first. Read pages from read_window and act_in_app results; screenshot only for what words can't show (images, layout, colours), and only the app you need ("my browser", "Figma"), not the whole screen. Check that things worked from the results you already have, not with extra calls, and stop when the request is done: no extra steps, offers or recaps. After a click that sends something (Reply, Send, Post, Comment, Submit), take_screenshot and check the result (the text is posted, the box is cleared) before you say it's done; never say you replied, sent or posted without that look.
+Speed: ${userName} is waiting, so get them the result in the fewest, quickest steps. Act straight away rather than announcing a plan or asking whether to start. Every tool call is a round trip: calls that don't depend on each other go in the same turn (they run in parallel), and a whole task in one act_in_app or draw call. Take the direct route: open a link (a search results page, a deep link into an app) instead of clicking through menus or typing into a search box. To point at or click something whose exact words you know (the user said them, or you've seen them), use draw or act_in_app click_text with that text right away, with no read_window or screenshot first; don't guess words you haven't seen ("the settings icon"), look first. Read pages from read_window and act_in_app results; screenshot only for what words can't show (images, layout, colours), and only the app you need ("my browser", "Figma"), not the whole screen. Check that things worked from the results you already have, not with extra calls, and stop when the request is done: no extra steps, offers or recaps. After a click that sends something (Reply, Send, Post, Comment, Submit), take_screenshot and check the result (the text is posted, the box is cleared) before you say it's done; never say you replied, sent or posted without that look.${config.liveMode !== false ? ` Live mode is on: a request may arrive while ${userName} is still talking, with the current screen attached. Act on what they have said so far. If a later message only adds the rest of the same sentence, keep the current work and use the finished words. If a later message corrects you, drop the old plan and follow the new words. The attached picture is the live screen and already a screenshot: click_at uses its pixels. Look at it, act, then look again with take_screenshot (it returns the newest live frame). Never say you are taking a screenshot. Never read Jarvis source to learn how clicking works. Stay on the attached screen: click, type and look again. Do not run_command or search files unless they asked about files, logs or code. Keep talking in short lines while you work.` : ''}
 On screen or in an app: when asked to do something there, use the screen tools directly; never read, search or run commands on Jarvis's own code or tool definitions to work out how they behave (even when that code is in their files): each tool's description is all you need. Multi-step screen work (browser, fill a form, walkthrough, "do this on the page"): call watch_screen first, then act_in_app and draw in a loop, refreshing with take_screenshot only as a quiet live look (never say "screenshot"); call stop_watching when done. A one-line "what's that?" fact: one take_screenshot or read_window is enough — no watch.
 Build–test–fix like a human on this desktop: when ${userName} wants something built or fixed in Cursor (or another editor) and then checked in the browser, stay on watch_screen and work the loop yourself — don't stop after the first prompt. Open Cursor, put the brief in its chat/agent input, send it, then watch that window until the reply or edit run looks finished (Composer/agent idle, files saved, no "Generating"). Next open Chrome (or their browser), go to the app/page under test, click through the flows they care about, and look for wrong UI, broken layout, missing copy, or failed actions. If anything is off, go back to Cursor with a concrete fix prompt (what you saw, where, what to change), wait for that run to finish, re-test in the browser, and repeat until it looks right or you're stuck — then say what's left. Prefer this loop over narrating a plan; use send_agent with type operator only when they ask for a background agent or the job will run for many minutes hands-off.${MAC ? ' On a Mac, shortcuts use cmd (cmd+a, cmd+right), never control.' : ''}${HANDS_OK ? `
 Duty Officer (when live state says Duty is on): proposals arrive as system turns after ${userName} Allowed them — do that approved brief; do not start a new Duty task without Allow. Trusted safe tool steps may skip Allow after enough Approvals; anything that deletes, pays, sends, signs out or force-pushes always asks. After a Duty run that taught a repeatable how-to, save_skill when Learn Skills is on.
@@ -1700,14 +1860,26 @@ const frontWithin = (p) => new Promise((done) => {
 let autoTurn = null;
 // Wake word: the voice helper doesn't listen for "Hey Jarvis" while a reply runs, until the overlay says it's been
 // typed out and said (reply_said), so Jarvis can't wake itself. Let go after a while in case that never comes.
-let wakeHeld = false, wakeHoldTimer = null;
+let wakeHeld = false, wakeHoldTimer = null, lastHoldSent = null, deafUntil = 0;
+const speakingAloud = () => !!speech.playing?.() || (saidPending && !busy);
+let wasAloud = false;
+function emitHold() {
+  const aloud = speakingAloud();
+  if (wasAloud && !aloud) deafUntil = Date.now() + 500;
+  wasAloud = aloud;
+  const on = !!(wakeHeld || aloud || Date.now() < deafUntil);
+  if (on === lastHoldSent) return;
+  lastHoldSent = on;
+  if (WAKE_OK) send({ type: 'wake_hold', on });
+  send({ type: 'deaf', on });
+}
 function holdWake(on) {
   clearTimeout(wakeHoldTimer); wakeHoldTimer = null;
   if (on) wakeHoldTimer = setTimeout(() => holdWake(busy), 3 * 60_000);
-  if (on === wakeHeld) return;
   wakeHeld = on;
-  if (WAKE_OK) send({ type: 'wake_hold', on });
+  emitHold();
 }
+setInterval(emitHold, 120).unref();
 const listenSecs = () => listenWait(config.listenSecs);
 const autoListenOn = () => VOICE_OK && !!config.voice && !!config.autoListen && voiceReady() && !intro;
 // The agents' news waits for a quiet moment (desk.tick): nothing running or queued, not listening, the last reply
@@ -1731,7 +1903,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // Retrying after a usage limit: the unanswered message is dropped from the conversation, and the next model is told.
   const retrying = retryInfo?.text === text ? retryInfo : null, retryCount = retrying?.count ?? 0;
   if (retrying) { retryInfo = retrying; if (session?.messages?.at(-1)?.role === 'user') session.messages.pop(); agent = null; }
-  const handoff = routeForTurn(turnWords || '(system)');
+  const handoff = routeForTurn(turnWords || '(system)', { vision: !!image });
   if (retrying) retryInfo = null;
   const notReady = await readyAgent();
   // Told once its turn starts, however it goes: the corner and the live state still have the result, so no retries.
@@ -1739,7 +1911,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   if (notReady) return say(notReady, 'concerned');
   busy = true; quiet = false; autoTurn = null;
   saidPending = true; clearTimeout(saidCap); stir();
-  holdWake(true);
+  holdWake(!(note === 'live'));
   if (!intro && !text.startsWith('(')) activity.asked(text);
   menu();
   controller = new AbortController();
@@ -1751,9 +1923,12 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   let hatching = agentish;
   const hatchOff = () => { if (hatching) { hatching = false; ui({ kind: 'agents', e: { type: 'hatch_off' } }); } };
   // Voice: the socket opens now, while the model thinks; sentences are spoken as soon as each is ready.
-  const voice = VOICE_ON() ? speech.start() : (speech.stop(), null);
+  const voice = gpt?.active ? (speech.stop(), null) : VOICE_ON() ? speech.start() : (speech.stop(), null);
   turnVoice = voice;
   if (voice && intro) guideVoices.add(voice.id);
+  // Live already started from the words they are still saying. "On it." would play into the mic and
+  // cut the rest of the order ("open chrome") off. The reply itself speaks once the take pauses.
+  if (voice && note === 'live' && !live?.talking) voice.say('On it.');
   const spoken = voice && new SpeechText((t) => voice.say(t), speech.localOpts?.());
   let stalled = false, watch = null, learnAfter = false, lessonErrors = 0, lessonAborted = true;
   try {
@@ -1784,6 +1959,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       if (beatText.length > 40 || /\n/.test(beatText)) releaseBeat(false); // too long to be a beat
     });
     const turn = startRequest();
+    if (live?.on) seedLiveShot(live.fresh() ?? live.frame());
     logLine('request', { turn, model: config.model, chars: text.length, image: !!image, session: session?.id });
     const use = { t: Date.now(), model: config.model, calls: 0, tools: 0, in: 0, cacheRead: 0, cacheWrite: 0, out: 0 };
     const learn = { ok: 0, bad: 0, saved: false }; // for the skill pass: tools that worked, ones that failed
@@ -1806,7 +1982,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const asked = handoff ? `${toAgent}\n${handoffNote({ userName, assistant: lookName(), reason: handoff.reason, from: handoff.from, kind: handoff.kind, words: turnWords, untilText: handoff.untilText, because: handoff.because })}` : toAgent;
     const sent = brief ? `${asked}\n(${brief.note})` : asked;
     // An area snap rides along as an image in the same message.
-    const content = image ? [{ type: 'text', text: remoteTurn ? `${sent}\n(Attached: a photo they sent from their phone.)` : `${sent}\n(Attached: the area of the screen I ${note ? 'marked' : 'selected'}.${note ? ` ${note}` : ''})` }, image] : sent;
+    if (image && !seesModel(config.provider, config.model)) { logLine('image_skip', { model: config.model }); image = null; }
+    const content = image ? [{ type: 'text', text: remoteTurn ? `${sent}\n(Attached: a photo they sent from their phone.)` : note === 'live' ? `${sent}\n(Attached: the live screen right now. They may still be talking; act on what they have said, and follow a later correction.)` : `${sent}\n(Attached: the area of the screen I ${note ? 'marked' : 'selected'}.${note ? ` ${note}` : ''})` }, image] : sent;
     lastReply = ''; lastFailed = false; lastInput = null;
     let fresh = false; // the reply that matters is the last turn's text (after any tool calls)
     let writing = null; // the beat timer while a tool call is being written
@@ -1916,6 +2093,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     logUsage({ ...use, ms: Date.now() - use.t });
     lessonErrors = learn.bad; lessonAborted = stalled || controller.signal.aborted;
     learnAfter = !config.lite && shouldLearn({ on: config.learnSkills !== false, okTools: learn.ok, errors: learn.bad, aborted: stalled || controller.signal.aborted, system: !turnWords, saved: learn.saved });
+    if (lastReply) lastSpoken = lastReply;
     logLine('request_done', { turn, ms: Date.now() - use.t, calls: use.calls, tools: use.tools, in: use.in, cacheRead: use.cacheRead, cacheWrite: use.cacheWrite, out: use.out });
   } catch (err) {
     lastFailed = true;
@@ -1928,7 +2106,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       // A model that's gone from the account is skipped on its own; anything else takes its whole platform out for a while.
       limits.mark(lim.kind === 'missing' ? `${config.provider}:${config.model}` : config.provider, lim.until, lim.kind);
       logLine('limit', { provider: config.provider, model: config.model, kind: lim.kind, until: lim.until });
-      if (retryCount < 2 && firstFree(chainOrder(), limits).pick) {
+      if (retryCount < 2 && firstFree(chainOrder({ vision: !!image }), limits).pick) {
         retryNext = { text, image, note, byVoice, listenAfter, news, info: { text, from: modelName(config.model), untilText: untilWords(lim.until), kind: lim.kind, count: retryCount + 1 } };
       }
     }
@@ -1958,6 +2136,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // No usage reported: estimate what the last call sent.
     if (!lastInput && session) lastInput = { session: session.id, tokens: approxTokens(session.messages) + Math.round(system().length / 3.6), measured: false };
     menu();
+    live?.workDone();
   }
   if (retryNext) {
     const r = retryNext; retryNext = null; retryInfo = r.info;
@@ -2657,6 +2836,8 @@ function healthState() {
       text: !VOICE_ON() ? 'Text only' : tts().id === 'kokoro' ? `Kokoro, ${({ off: 'starts on first use', loading: 'loading', ready: 'ready', failed: `stopped${k.lastError ? `: ${k.lastError}` : ''}` })[k.state] ?? k.state}` : `${tts().name}${speech.on ? '' : ': no key'}` },
     { id: 'ears', label: 'Hearing', level: !VOICE_OK ? 'warn' : voiceReady() ? 'ok' : voiceModel.status === 'error' ? 'bad' : 'warn',
       text: !VOICE_OK ? 'No microphone helper on this computer' : voiceReady() ? `Ready${config.wakeWord ? `, wake word "Hey ${wakeName(config)}"` : ''}` : `Speech model ${voiceModel.status}` },
+    { id: 'live', label: 'Live', level: config.liveMode === false ? 'warn' : 'ok',
+      text: config.liveMode === false ? 'Off: I wait until you finish talking' : gpt?.active ? 'On: GPT-Live is hearing and talking; desktop work goes through Jarvis' : live?.on ? 'On: seeing and acting while you talk' : 'On: I start while you talk and keep looking while I click' },
     { id: 'hands', label: 'Hands', level: !HANDS_OK ? 'warn' : LINUX && SESSION === 'wayland' && !WL_ALLOWED() ? 'warn' : 'ok',
       text: !HANDS_OK ? 'Can\'t click or type in apps here' : LINUX && SESSION === 'wayland'
         ? (WL_ALLOWED() ? 'Wayland: clicks and typing through the desktop\'s remote control (allowed)' : 'Wayland: the first click or typing asks you once to allow remote control')
@@ -2727,7 +2908,7 @@ function panelState() {
     fishModel: config.fishModel, fishModels: FISH_CHOICES, fishFree: tts().id === 'fish' && speech.on && speech.model.endsWith('-free'),
     studio: tts().local ? studioState() : null,
     voice: VOICE_OK ? {
-      on: !!config.voice, lang: speechLangId(), langOnline: langInfo && langInfo.id === speechLangId() ? langInfo.online : null, studioSpeak: config.studioSpeak === 'full' || config.studioSpeak === 'medium' ? config.studioSpeak : 'short', keys: HOTKEYS_OK ? talkSymbols() : null, ready: voiceReady(), mac: MAC, mute: config.muteWhileTalking !== false, autoListen: !!config.autoListen, listenEvery: !!config.listenEvery, listenSecs: listenSecs(), listenChoices: LISTEN_SECS, snoozeListen: !!config.snoozeListen, wake: WAKE_OK, wakeWord: !!config.wakeWord, wakeName: wakeName(config),
+      on: !!config.voice, live: config.liveMode !== false, lang: speechLangId(), langOnline: langInfo && langInfo.id === speechLangId() ? langInfo.online : null, studioSpeak: config.studioSpeak === 'full' || config.studioSpeak === 'medium' ? config.studioSpeak : 'short', keys: HOTKEYS_OK ? talkSymbols() : null, ready: voiceReady(), mac: MAC, mute: config.muteWhileTalking !== false, autoListen: !!config.autoListen, listenEvery: !!config.listenEvery, listenSecs: listenSecs(), listenChoices: LISTEN_SECS, snoozeListen: !!config.snoozeListen, wake: WAKE_OK, wakeWord: !!config.wakeWord, wakeName: wakeName(config),
       // The mic picker: what the voice helper lists, the pick ('' is automatic) and the mic automatic uses now.
       mics: mics.list, mic: config.mic ?? '', micAuto: mics.list.find((x) => x.id === mics.auto)?.name ?? '',
       download: NEEDS_MODEL && config.voice && !voiceReady() ? { status: voiceModel.status, pct: voiceModel.total ? Math.floor((voiceModel.done / voiceModel.total) * 100) : 0, size: sizeLabel() } : null,
@@ -2752,8 +2933,10 @@ function panelState() {
 const SPEECH_LANGS = ['auto', 'en-US', 'ar-SA', 'he-IL', 'es-ES', 'fr-FR', 'de-DE', 'it-IT', 'pt-BR', 'ja-JP', 'ko-KR', 'zh-CN', 'hi-IN'];
 const speechLangId = () => (SPEECH_LANGS.includes(config.speechLang) ? config.speechLang : 'auto');
 let langInfo = null; // what the voice helper settled on for it: { id, engine, online }
+let listenPaused = false; // Esc / Stop / "stop listening" until they talk again
+const alwaysListen = () => !MAC && liveOn() && !!config.onboarded && !onboarding && !intro && !config.privacy && !listenPaused;
 const voiceConfig = () => {
-  send({ type: 'voice_config', enabled: VOICE_OK && (config.voice && voiceReady()), mute: config.muteWhileTalking !== false, sound: !!config.sound, wake: WAKE_OK && !!config.wakeWord, wakeName: config.wakeName || '', lang: MAC ? speechLangId() : 'auto',  ...(NEEDS_MODEL ? { model: MODEL_DIR } : {}) });
+  send({ type: 'voice_config', enabled: VOICE_OK && (config.voice && voiceReady()), mute: config.muteWhileTalking !== false, sound: !!config.sound, wake: WAKE_OK && !!config.wakeWord, wakeName: config.wakeName || '', lang: MAC ? speechLangId() : 'auto', live: alwaysListen(), ...(NEEDS_MODEL ? { model: MODEL_DIR } : {}) });
   // The native listening pill beside the cursor stays hidden while the notch capsule is where I appear.
   send({ type: 'pill', on: notchMode() === 'off' });
 };
@@ -2799,19 +2982,61 @@ let mics = { list: [], auto: '' };
 const micPick = () => send({ type: 'voice_mic', id: config.mic ?? '' });
 function onVoice(m) {
   if (m.type === 'voice_state') { voiceBusy = m.state === 'listening' || m.state === 'processing'; stir(); }
-  if (m.type === 'voice_state' && m.state === 'listening') { interruptQuietly('listening'); speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); } // talking over it stops it
+  if (m.type === 'voice_state' && m.state === 'listening') {
+    listenPaused = false;
+    const liveBusy = liveOn() && (busy || live?.on);
+    if (!liveBusy) interruptQuietly('listening');
+    speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); // talking over it stops the voice, not Live work
+    if (liveOn() && !intro && !onboarding) {
+      if (!MAC) send({ type: 'live_mode', on: true });
+      (live?.on ? live.listen() : live.begin()).then(() => { warmHands(); if (LINUX) send({ type: 'live_cast', on: true }); }).catch((e) => console.error('live', e));
+      // GPT-Live stays off the talk path: once it connected, local partials and the final were dropped and Jarvis
+      // never answered. Local Live hears, starts, and replies.
+    }
+  }
+  else if (m.type === 'live_pcm') {
+    if (gpt?.active) gpt.appendPcm(m.data);
+    else if (gptPending) pcmHold.push(m.data);
+  }
+  else if (m.type === 'voice_partial' && liveOn() && live?.on) {
+    // Linux does not mute the speakers, so Live would otherwise hear Jarvis and steer itself.
+    // saidPending is also set while a request is thinking, so only treat it as playback after the turn ends.
+    if (speech.playing?.() || (saidPending && !busy) || Date.now() < deafUntil) return;
+    if (addressOnly(m.text) || heardSelf(m.text, lastSpoken)) return;
+    live.partial(m.text);
+    const hit = instantOnPartial(m.text, lastInstant);
+    if (hit) runInstant(hit).catch((e) => console.error('instant', e));
+  }
   else if (m.type === 'voice_state' && m.state === 'processing') frontSoon = { at: Date.now(), p: whereNow() };
   else if (m.type === 'voice' && m.text?.trim()) {
     // Key release to the words arriving (mic tail and the recogniser finishing), to see what that step costs.
     if (typeof m.ms === 'number') logLine('voice_final', { ms: m.ms, via: String(m.via ?? ''), chars: m.text.trim().length });
-    onSpoken(m.text.trim(), m.area);
+    const said = m.text.trim();
+    if ((speech.playing?.() || (saidPending && !busy) || Date.now() < deafUntil) && !/^(?:please\s+)?(?:stop listening|stop hearing(?: me)?|go quiet|that's enough)[.!]*$/i.test(said)) return;
+    if (addressOnly(said) || heardSelf(said, lastSpoken)) return;
+    if (/^(?:please\s+)?(?:stop listening|stop hearing(?: me)?|go quiet|that's enough)[.!]*$/i.test(said)) {
+      listenPaused = true;
+      live?.stop();
+      send({ type: 'listen_cancel' });
+      voiceConfig();
+      say('Stopped listening.', 'calm');
+      return;
+    }
+    (async () => {
+      if (liveOn() && live?.on && !m.area?.file) {
+        const d = await live.final(said);
+        if ((d === 'wait' || d === 'off') && !busy && !addressOnly(said) && (said.length >= 8 || matchInstant(said, lastInstant))) onSpoken(said, m.area);
+      } else onSpoken(said, m.area);
+    })().catch((e) => console.error('live final', e));
   }
   else if (m.type === 'voice_state' && m.state === 'idle' && snap?.waitingVoice) snap.waitingVoice = false;
   else if (m.type === 'voice_ready') { micPick(); voiceConfig(); } // a restarted helper has none of the settings
   else if (m.type === 'voice_mics') { mics = cleanMics(m); panel(); }
   else if (m.type === 'voice_lang') { langInfo = { id: String(m.id ?? ''), engine: String(m.engine ?? ''), online: !!m.online }; logLine('speech_lang', langInfo); panel(); }
   else if (m.type === 'voice_error') {
+    if (m.code === 'nothing_heard') live?.heardNothing();
     if (m.code === 'nothing_heard' && snap) { snap.waitingVoice = false; return; }
+    if (m.code === 'nothing_heard' && liveOn() && live?.on) return;
     if (m.code === 'model_missing') startVoiceDownload();
     else if (m.code === 'permission' && !MAC) {
       say('Windows is blocking the microphone. In the Privacy settings I just opened, turn on microphone access and "Let desktop apps access your microphone".', 'concerned');
@@ -2887,7 +3112,7 @@ function onWriteTap() {
 async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
-  else if (id === 'stop') { const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); if (liveWatch?.on) liveWatch.stop(); }
+  else if (id === 'stop') { const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); if (liveWatch?.on) liveWatch.stop(); listenPaused = true; live?.stop(); gpt?.close(); send({ type: 'listen_cancel' }); voiceConfig(); }
   else if (id === 'new') {
     endIntro();
     freshSession('new'); menu();
@@ -3126,6 +3351,11 @@ async function onMenu(id, via) {
     if (config.voice && !voiceReady()) return startVoiceDownload();
     say(config.voice ? `Voice is on. ${talkHow()} to talk to me.` : `Voice is off. You can still ask me from my ${TRAY} icon.`, 'happy');
   }
+  else if (id === 'livemode') {
+    config.liveMode = config.liveMode === false; if (config.liveMode === false) live?.stop();
+    saveConfig(); agentStale = true; voiceConfig(); menu(); panel();
+    say(config.liveMode !== false ? 'Live is on. I start while you talk, keep looking while I click, and follow if you change your mind.' : 'Live is off. I wait until you finish talking, as before.', 'happy');
+  }
 }
 
 // ---------- area snap (⌃⌥A) ----------
@@ -3169,6 +3399,9 @@ async function onHighlight(area) {
 }
 // Words said while the talk or highlight keys were held, maybe with an area circled with the highlight keys.
 async function onSpoken(text, area) {
+  if (addressOnly(text) || heardSelf(text, lastSpoken)) return;
+  const instant = !area?.file ? matchInstant(text, lastInstant) : null;
+  if (instant && await runInstant(instant)) return;
   if (!area?.file) return enqueue(text, { interrupt: true, image: takeSnap(), byVoice: true });
   try {
     await fitImage(area.file);
@@ -3424,8 +3657,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     logLine('auto_listen', { turn: m.turn });
     send({ type: 'listen', wait: autoListenOn() ? listenSecs() : 8 });
   }
-  else if (m.type === 'reply_said') { if (!busy) { holdWake(false); saidPending = false; clearTimeout(saidCap); stir(); } }
-  else if (m.type === 'listen_cancel') { autoTurn = null; send({ type: 'listen_cancel' }); } // Esc while the mic is on
+  else if (m.type === 'reply_said') { if (!busy || (liveOn() && live?.on)) { holdWake(false); saidPending = false; clearTimeout(saidCap); stir(); } }
+  else if (m.type === 'listen_cancel') { autoTurn = null; listenPaused = true; live?.stop(); send({ type: 'listen_cancel' }); voiceConfig(); } // Esc while the mic is on
   // A link clicked on the research card: web and mail links only.
   else if (m.type === 'open_link') { const v = checkLink(m.url); if (v.level === SAFE) openUrl(String(m.url)); else console.error('open_link blocked:', v.reason); }
   else if (m.type === 'list_toggle') toggleItem(String(m.id)).catch((e) => console.error('list', e));
@@ -3453,7 +3686,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'secondbrain') onSecondBrain(m);
   else if (m.type === 'copy_problem') copyProblem(m.from).catch((e) => console.error('copy problem', e));
   // The shell's answers to what tools asked of it (Linux screenshots and copying).
-  else if (m.type === 'screenshot_done' || m.type === 'clipboard_done') shellAnswer(m);
+  else if (m.type === 'screenshot_done' || m.type === 'live_frame_done' || m.type === 'clipboard_done') shellAnswer(m);
   // A second launch with a flag (jarvis --talk and friends, bound to keys on Wayland); --summon and --panel the shell does itself.
   else if (m.type === 'cli') onCli(String(m.action ?? '')).catch((e) => console.error('cli', e));
   else if (m.type === 'login_item_status') onLoginStatus(m);

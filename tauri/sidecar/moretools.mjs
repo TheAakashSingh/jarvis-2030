@@ -142,7 +142,7 @@ export function createMoreTools(d) {
       description: `Named routines: one phrase runs many steps ("start work", "wrap up", "movie time"). action "save" (name, steps, about), "run", "list", "delete". Steps, in order, each one of: {open: "app, folder, file or URL"}, {run: "shell command"}, {system: {action, value}} (as the system tool), {say: "words"}, {wait: seconds}. Every step goes through the usual tool and its safety checks.`,
       parameters: z.object({
         action: z.enum(['save', 'run', 'list', 'delete']), name: z.string().optional(), about: z.string().optional(),
-        steps: z.array(z.object({ open: z.string().optional(), run: z.string().optional(), system: z.object({ action: z.string(), value: z.any().optional() }).optional(), say: z.string().optional(), wait: z.number().optional() })).optional(),
+        steps: z.array(z.object({ open: z.string().optional(), run: z.string().optional(), system: z.object({ action: z.string(), value: z.union([z.number(), z.string()]).optional() }).optional(), say: z.string().optional(), wait: z.number().optional() })).optional(),
       }),
       timeoutMs: 10 * 60_000,
       execute: async ({ action, name, about, steps }, ctx) => {

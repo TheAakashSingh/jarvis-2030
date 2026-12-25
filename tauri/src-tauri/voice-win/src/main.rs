@@ -29,11 +29,25 @@ use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 pub const RATE: u32 = 16_000;
+
+fn b64(data: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16) | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8) | u32::from(*chunk.get(2).unwrap_or(&0));
+        out.push(T[((n >> 18) & 63) as usize] as char);
+        out.push(T[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { T[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { T[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
 
 pub fn emit(v: Value) {
     let mut out = std::io::stdout().lock();
@@ -144,11 +158,16 @@ const TAP_LIMIT: f64 = 0.25;
 // A release must last this long to count, so one glitchy frame of key state can't end a session.
 const RELEASE_DEBOUNCE: f64 = 0.09;
 const PAUSE_ENDS: f64 = 1.5;
+const LIVE_PAUSE: f64 = 3.5;
 const MAX_SESSION: f64 = 60.0;
+const LIVE_SESSION: f64 = 24.0 * 60.0 * 60.0;
 // Keep the mic open a moment after release so a word said while letting go isn't clipped.
 const TAIL: f64 = 0.3;
 const FINAL_TIMEOUT: f64 = 30.0;
 const READ_EVERY: f64 = 0.8;
+// Always-on Live keeps the mic open for hours. Idle sound is only a short preroll, otherwise the take
+// grows without bound and every live read tries to transcribe minutes of room noise.
+const LIVE_PREROLL: f64 = 0.8;
 // Parakeet makes up words ("Thank you.") from silence, so a take is only read once the mic heard a voice:
 // about -49 dBFS, above room noise and below quiet speech.
 const SPEECH_LEVEL: f64 = 0.15;
@@ -250,6 +269,15 @@ struct Voice {
     wake_words: usize,
     tx: Sender<Ev>,
     t0: Instant,
+    // GPT-Live: stream 16 kHz PCM of the open take as {"type":"pcm"} lines.
+    live_pcm: bool,
+    pcm_sent: usize,
+    // Live: re-read sooner and keep the take open through a short pause, so work can start while they talk.
+    live_on: bool,
+    // Drop speaker echo: no samples, no reads, until a short hangover after Jarvis stops talking.
+    deaf: bool,
+    deaf_until: Option<f64>,
+    deaf_flag: Arc<AtomicBool>,
 }
 
 impl Voice {
@@ -298,7 +326,27 @@ impl Voice {
             wake_words: 0,
             tx,
             t0: Instant::now(),
+            live_pcm: false,
+            pcm_sent: 0,
+            live_on: false,
+            deaf: false,
+            deaf_until: None,
+            deaf_flag: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    fn emit_pcm(&mut self) {
+        let buf = self.buf.lock().unwrap();
+        if buf.len() <= self.pcm_sent { return; }
+        let slice = &buf[self.pcm_sent..];
+        let mut bytes = Vec::with_capacity(slice.len() * 2);
+        for s in slice {
+            let v = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        self.pcm_sent = buf.len();
+        drop(buf);
+        emit(json!({ "type": "pcm", "data": b64(&bytes) }));
     }
 
     fn now(&self) -> f64 {
@@ -322,8 +370,15 @@ impl Voice {
         self.tick_keys(now, keys::held());
         self.ink.set_armed(matches!(self.phase, Phase::Armed | Phase::Holding), now);
         self.ink.follow(now);
+        if self.live_pcm {
+            self.emit_pcm();
+        }
+        self.tick_deaf(now);
         match self.phase {
-            Phase::Holding | Phase::HandsFree => self.maybe_read(now),
+            Phase::Holding | Phase::HandsFree => {
+                self.trim_live_idle(now);
+                self.maybe_read(now);
+            }
             Phase::Wake => self.tick_wake(now),
             Phase::Finishing => {
                 if self.tail_until.is_some_and(|t| now >= t) {
@@ -390,7 +445,7 @@ impl Voice {
                 if released {
                     self.end("released", now);
                     self.finish();
-                } else if now - self.listen_at > MAX_SESSION {
+                } else if now - self.listen_at > if self.live_on { LIVE_SESSION } else { MAX_SESSION } {
                     self.end("max length", now);
                     self.finish();
                 }
@@ -404,16 +459,23 @@ impl Voice {
                 }
                 let quiet = now - self.heard_at.max(self.voice_at);
                 let stale = self.read_len.saturating_sub(self.heard_len) as f64 / RATE as f64;
-                if !self.best.is_empty() && quiet > PAUSE_ENDS {
+                let pause = if self.live_on { LIVE_PAUSE } else { PAUSE_ENDS };
+                if !self.best.is_empty() && quiet > pause {
                     self.end("pause", now);
                     self.finish();
                 } else if !self.best.is_empty() && stale > STALE_ENDS {
                     self.end("no new words", now);
                     self.finish();
                 } else if self.best.is_empty() && !self.reading && now - self.listen_at > self.nothing_wait && now - self.voice_at > PAUSE_ENDS {
-                    self.end("nothing heard", now);
-                    self.cancel();
-                } else if now - self.listen_at > MAX_SESSION {
+                    if self.live_on {
+                        // Always-on Live: silence is not a stop. Keep the mic open for the next order.
+                        self.listen_at = now;
+                        self.spoke = false;
+                    } else {
+                        self.end("nothing heard", now);
+                        self.cancel();
+                    }
+                } else if now - self.listen_at > if self.live_on { LIVE_SESSION } else { MAX_SESSION } {
                     self.end("max length", now);
                     self.finish();
                 }
@@ -470,8 +532,9 @@ impl Voice {
 
     fn open_audio(&mut self) -> Result<(), MicError> {
         self.buf.lock().unwrap().clear();
+        self.pcm_sent = 0;
         self.floor = NoiseFloor::default();
-        let sink = Sink::new(self.buf.clone(), self.tx.clone());
+        let sink = Sink::with_deaf(self.buf.clone(), self.tx.clone(), self.deaf_flag.clone());
         let started = match &self.test_audio {
             Some(p) => audio::play_file(p, sink).map_err(|e| MicError::new("failed", e)),
             None => audio::open_mic(sink),
@@ -492,10 +555,36 @@ impl Voice {
         self.source = None;
     }
 
+    /// Always-on Live: while nobody has said anything, keep only a short preroll so the next order is read quickly.
+    fn trim_live_idle(&mut self, now: f64) {
+        if !self.live_on || !self.best.is_empty() || self.reading {
+            return;
+        }
+        // A noise blip can set spoke; once the room is quiet again and no words came back, go idle.
+        if self.spoke {
+            if now - self.voice_at <= LIVE_PAUSE {
+                return;
+            }
+            self.spoke = false;
+        }
+        let keep = (LIVE_PREROLL * RATE as f64) as usize;
+        let mut buf = self.buf.lock().unwrap();
+        if buf.len() > keep {
+            let drop = buf.len() - keep;
+            buf.drain(..drop);
+            self.read_len = self.read_len.saturating_sub(drop);
+            self.heard_len = self.heard_len.saturating_sub(drop);
+        }
+    }
+
     // While listening: re-read the whole take now and then, for live text and pause detection.
     fn maybe_read(&mut self, now: f64) {
         let Some(engine) = &self.engine else { return };
-        if !self.spoke || self.reading || now - self.read_at < READ_EVERY {
+        if self.speaking_deaf() {
+            return;
+        }
+        let every = if self.live_on { 0.25 } else { READ_EVERY };
+        if !self.spoke || self.reading || now - self.read_at < every {
             return;
         }
         let audio = self.buf.lock().unwrap().clone();
@@ -541,6 +630,9 @@ impl Voice {
         if !last {
             self.reading = false;
         }
+        if self.speaking_deaf() {
+            return;
+        }
         // A take started by the wake phrase: the phrase itself isn't part of what was said.
         let text = if self.woke && !text.is_empty() { self.wake.match_rest(&text).unwrap_or_else(|| wake::dropping(self.wake_words, &text)) } else { text };
         // A closing read that came back empty keeps whatever the live reads heard.
@@ -563,7 +655,11 @@ impl Voice {
 
     fn on_level(&mut self, v: f64) {
         let now = self.now();
-        if self.floor.is_voice(v, now) {
+        if self.speaking_deaf() {
+            return;
+        }
+        let voiced = self.floor.is_voice(v, now);
+        if voiced {
             self.voice_at = now;
             if self.phase == Phase::Wake && self.utter.is_none() {
                 let len = self.buf.lock().unwrap().len();
@@ -571,9 +667,9 @@ impl Voice {
                 self.utter_at = now;
                 self.utter_read = false;
             }
-        }
-        if v > SPEECH_LEVEL && !matches!(self.phase, Phase::Idle | Phase::Wake) {
-            self.spoke = true;
+            if v > SPEECH_LEVEL && !matches!(self.phase, Phase::Idle | Phase::Wake) {
+                self.spoke = true;
+            }
         }
         if !matches!(self.phase, Phase::Holding | Phase::HandsFree) || now - self.level_at < 0.05 {
             return;
@@ -609,12 +705,18 @@ impl Voice {
             log("nothing said, dropped the circled area");
             self.report_empty = false;
         }
-        emit(json!({ "type": "state", "state": "idle" }));
+        // Always-on Live goes straight back to listening, so the overlay stays on "Listening" with no idle gap.
+        if !self.live_on {
+            emit(json!({ "type": "state", "state": "idle" }));
+        }
         // Listened but got no words: say so instead of closing silently.
-        if text.is_empty() && self.report_empty {
+        if text.is_empty() && self.report_empty && !self.live_on {
             emit(json!({ "type": "error", "code": "nothing_heard", "spoke": self.voice_at > self.listen_at + 0.05 }));
         }
         self.report_empty = false;
+        if self.live_on {
+            self.listen_now(Some(LIVE_SESSION));
+        }
     }
 
     fn cancel(&mut self) {
@@ -641,7 +743,11 @@ impl Voice {
         }
         let now = self.now();
         self.arm(now);
-        self.nothing_wait = wait.unwrap_or(8.0).clamp(3.0, 15.0);
+        self.nothing_wait = if self.live_on {
+            wait.unwrap_or(LIVE_SESSION).clamp(60.0, LIVE_SESSION)
+        } else {
+            wait.unwrap_or(8.0).clamp(3.0, 15.0)
+        };
         self.phase = Phase::HandsFree;
         self.blocked = true; // the snap shortcut's keys may still be held: don't read them as a tap
         self.show_listening("handsfree", now);
@@ -694,6 +800,49 @@ impl Voice {
         if on {
             self.stop_wake();
         }
+        // Always-on Live keeps the take open while Jarvis answers. Linux speakers are not muted, so the
+        // take would otherwise record Jarvis and treat that as a new order.
+        self.set_deaf(on);
+    }
+
+    fn speaking_deaf(&self) -> bool {
+        self.deaf || self.deaf_until.is_some()
+    }
+
+    fn set_deaf(&mut self, on: bool) {
+        if on {
+            if !self.deaf {
+                log("deaf while Jarvis speaks");
+            }
+            self.deaf = true;
+            self.deaf_until = None;
+            self.deaf_flag.store(true, Ordering::Relaxed);
+            self.drop_echo();
+        } else if self.deaf {
+            self.deaf = false;
+            self.deaf_until = Some(self.now() + 0.45);
+            self.drop_echo();
+        }
+    }
+
+    fn tick_deaf(&mut self, now: f64) {
+        if self.deaf_until.is_some_and(|t| now >= t) {
+            self.deaf_until = None;
+            self.deaf_flag.store(false, Ordering::Relaxed);
+            self.drop_echo();
+            log("hearing again");
+        }
+    }
+
+    fn drop_echo(&mut self) {
+        self.buf.lock().unwrap().clear();
+        self.read_len = 0;
+        self.heard_len = 0;
+        self.reading = false;
+        self.spoke = false;
+        self.best.clear();
+        self.pcm_sent = 0;
+        self.floor = NoiseFloor::default();
     }
 
     // Never asks for anything: wake listening starts only once the model is there and the mic is allowed.
@@ -824,6 +973,19 @@ impl Voice {
                 Some("cancel") => self.external_cancel(),
                 Some("listen") => self.listen_now(msg.get("wait").and_then(Value::as_f64)),
                 Some("toggle") => self.toggle(),
+                Some("live_capture") => {
+                    self.live_pcm = msg.get("on").and_then(Value::as_bool) == Some(true);
+                    if !self.live_pcm { self.pcm_sent = 0; }
+                }
+                Some("live_mode") => {
+                    self.live_on = msg.get("on").and_then(Value::as_bool) == Some(true);
+                    log(&format!("live mode {}", if self.live_on { "on" } else { "off" }));
+                    if self.live_on && matches!(self.phase, Phase::Idle | Phase::Wake) {
+                        self.listen_now(Some(LIVE_SESSION));
+                    } else if !self.live_on && matches!(self.phase, Phase::HandsFree) {
+                        self.cancel();
+                    }
+                }
                 // The panel's mic picker: the list, and a pick (a name from it; none or "" is the default), used from the
                 // next time the mic opens.
                 Some("mics") => emit(audio::mics()),
@@ -840,6 +1002,7 @@ impl Voice {
                 }
                 // Jarvis is answering or speaking: don't listen for the phrase (it mustn't wake itself).
                 Some("wake_hold") => self.set_wake_hold(msg.get("on").and_then(Value::as_bool) == Some(true)),
+                Some("deaf") => self.set_deaf(msg.get("on").and_then(Value::as_bool) == Some(true)),
                 Some("chord") => {
                     let mods: Vec<String> = msg.get("mods").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
                     self.set_chord(&mods);
@@ -1213,6 +1376,106 @@ mod tests {
             })
             .collect();
         assert_eq!(waits, [5.0, 30.0, 120.0, 600.0, 600.0]);
+        let _ = std::fs::remove_file(wav);
+    }
+
+    #[test]
+    fn live_capture_streams_pcm_of_the_open_take() {
+        let (mut v, _jobs, wav) = voice();
+        v.handle(Ev::Cmd(json!({ "cmd": "live_capture", "on": true })));
+        assert!(v.live_pcm);
+        v.toggle();
+        v.buf.lock().unwrap().extend([0.0, 0.5, -0.5]);
+        v.emit_pcm();
+        assert_eq!(v.pcm_sent, 3);
+        v.handle(Ev::Cmd(json!({ "cmd": "live_capture", "on": false })));
+        assert!(!v.live_pcm);
+        let _ = std::fs::remove_file(wav);
+    }
+
+    #[test]
+    fn live_mode_keeps_a_short_pause_from_ending_the_take() {
+        let (mut v, _jobs, wav) = voice();
+        v.handle(Ev::Cmd(json!({ "cmd": "live_mode", "on": true })));
+        assert!(v.live_on);
+        assert_eq!(v.phase, Phase::HandsFree, "Live starts listening without a tap");
+        v.on_level(0.5);
+        v.on_text(v.take, "open chrome".into(), false);
+        v.heard_at = v.now() - 1.2;
+        v.voice_at = v.heard_at;
+        v.tick_keys(v.now(), keys::Held { mods: 0, altgr: false });
+        assert_eq!(v.phase, Phase::HandsFree, "Live keeps listening through a short pause");
+        v.listen_at = v.now() - 20.0;
+        v.best.clear();
+        v.tick_keys(v.now(), keys::Held { mods: 0, altgr: false });
+        assert_eq!(v.phase, Phase::HandsFree, "silence is not a stop while Live is on");
+        v.handle(Ev::Cmd(json!({ "cmd": "live_mode", "on": false })));
+        assert!(!v.live_on);
+        assert_eq!(v.phase, Phase::Idle, "turning Live off stops the always-on take");
+        let _ = std::fs::remove_file(wav);
+    }
+
+    #[test]
+    fn live_idle_keeps_only_a_short_preroll() {
+        let (mut v, _jobs, wav) = voice();
+        v.handle(Ev::Cmd(json!({ "cmd": "live_mode", "on": true })));
+        assert_eq!(v.phase, Phase::HandsFree);
+        v.spoke = true;
+        v.best.clear();
+        v.voice_at = v.now() - LIVE_PAUSE - 0.1;
+        v.buf.lock().unwrap().extend(vec![0.0; RATE as usize * 5]);
+        v.tick();
+        let kept = v.buf.lock().unwrap().len();
+        let preroll = (LIVE_PREROLL * RATE as f64) as usize;
+        assert!(!v.spoke, "quiet with no words goes back to idle listening");
+        assert!(kept <= preroll + RATE as usize / 5, "idle Live keeps a preroll, not minutes of room sound ({kept} samples)");
+        v.on_level(0.16);
+        assert!(!v.spoke, "room noise under the voice bar does not start a take");
+        v.on_level(0.5);
+        v.buf.lock().unwrap().extend(vec![0.1; RATE as usize * 2]);
+        v.tick();
+        assert!(v.spoke, "speech still starts a take");
+        assert!(v.buf.lock().unwrap().len() > preroll + RATE as usize, "once talking, the take keeps the words");
+        v.handle(Ev::Cmd(json!({ "cmd": "live_mode", "on": false })));
+        let _ = std::fs::remove_file(wav);
+    }
+
+    #[test]
+    fn live_goes_deaf_while_jarvis_speaks() {
+        let (mut v, _jobs, wav) = voice();
+        v.handle(Ev::Cmd(json!({ "cmd": "live_mode", "on": true })));
+        v.on_level(0.6);
+        v.on_text(v.take, "open chrome".into(), false);
+        v.buf.lock().unwrap().extend(vec![0.2; RATE as usize]);
+        v.handle(Ev::Cmd(json!({ "cmd": "wake_hold", "on": true })));
+        assert!(v.deaf, "answering deafens the open Live take");
+        assert!(v.best.is_empty(), "the echo of Jarvis's own reply is dropped");
+        assert!(v.buf.lock().unwrap().is_empty(), "speaker sound is not kept in the take");
+        v.on_level(0.7);
+        assert!(!v.spoke, "speaker echo does not count as the user talking");
+        v.handle(Ev::Cmd(json!({ "cmd": "wake_hold", "on": false })));
+        v.deaf_until = Some(0.0);
+        v.tick();
+        assert!(!v.deaf && v.deaf_until.is_none(), "hearing returns after the hangover");
+        v.on_level(0.6);
+        assert!(v.spoke, "the next order is heard");
+        v.handle(Ev::Cmd(json!({ "cmd": "live_mode", "on": false })));
+        let _ = std::fs::remove_file(wav);
+    }
+
+    #[test]
+    fn live_mode_listens_again_after_a_take() {
+        let (mut v, jobs, wav) = voice();
+        v.handle(Ev::Cmd(json!({ "cmd": "live_mode", "on": true })));
+        v.on_level(0.5);
+        v.on_text(v.take, "scroll down".into(), false);
+        v.toggle();
+        v.tail_until = Some(0.0);
+        v.tick();
+        let job = jobs.try_recv().expect("a closing read");
+        v.on_text(job.take, "scroll down".into(), true);
+        assert_eq!(v.phase, Phase::HandsFree, "after a take Live listens again until stop");
+        v.handle(Ev::Cmd(json!({ "cmd": "live_mode", "on": false })));
         let _ = std::fs::remove_file(wav);
     }
 

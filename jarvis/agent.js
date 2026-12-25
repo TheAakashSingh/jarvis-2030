@@ -626,6 +626,22 @@
       }
       const tail = speechTail > 0.05 ? { side, at: across ? tip[0] : tip[1], to: tip, w: 14 * speechTail } : null;
       G.chrome(ctx, f.x, f.y, f.w, f.h, { tail });
+      // Skydive-style listen: a breathing glow and a blinking pip, with the live words underneath.
+      if (bb.input?.listen && !bb.closing) {
+        const pulse = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(now * 4.4));
+        const lv = bb.input.level || 0;
+        ctx.save();
+        ctx.shadowColor = G.rgba(G.ACC, 0.35 + lv * 0.45);
+        ctx.shadowBlur = 8 + 12 * pulse + lv * 10;
+        ctx.strokeStyle = G.rgba(G.ACC, 0.28 + 0.5 * pulse);
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(f.x + 1, f.y + 1, f.w - 2, f.h - 2);
+        const blink = bb.input.processing || Math.sin(now * 7) > -0.15;
+        ctx.globalAlpha *= blink ? 1 : 0.25;
+        ctx.fillStyle = G.HOT;
+        ctx.beginPath(); ctx.arc(f.x + 12, f.y + f.h - 10, 3.2, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
       // A light running along the top edge while words arrive or it waits for typing.
       const streaming = bb.kind !== 'thought' && (bb.shown < bb.text.length || (bb.input?.focused && !bb.input.processing && !bb.closing));
       if (streaming && f.w > 40) {
@@ -646,7 +662,7 @@
       }
       // Listening: the voice level as thin glowing bars under the transcript, a sweep while it's finished off.
       if (bb.input?.listen) {
-        const inp = bb.input, mh = METER * P, x0 = f.x + padX(bb), x1 = f.x + f.w - padX(bb), bot = f.y + f.h - padY(bb);
+        const inp = bb.input, mh = METER * P, x0 = f.x + padX(bb) + 12, x1 = f.x + f.w - padX(bb), bot = f.y + f.h - padY(bb);
         const n = Math.max(1, Math.floor((x1 - x0) / 5));
         while (inp.levels.length < n) inp.levels.unshift(0);
         if (inp.levels.length > n) inp.levels.splice(0, inp.levels.length - n);
@@ -995,7 +1011,7 @@
         ensureShown();
         const h = open('speech', '', { stream: true });
         const bb = b;
-        bb.input = { placeholder: opts.placeholder ?? 'Listening…', focused: true, caretAt: now, listen: true, level: 0, target: 0, levels: [], processing: false };
+        bb.input = { placeholder: opts.placeholder ?? 'Listening', focused: true, caretAt: now, listen: true, level: 0, target: 0, levels: [], processing: false };
         bb.wait = 0;
         k.S('listen');
         return {

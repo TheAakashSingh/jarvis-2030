@@ -103,6 +103,20 @@ pub fn xdotool_ops(args: &[&str]) -> Result<Vec<serde_json::Value>, String> {
                 ops.push(json!({ "op": "type", "text": text }));
                 i += 1;
             }
+            "mousedown" => {
+                i += 1;
+                skip_flags(&mut i);
+                let b: i64 = args.get(i).and_then(|v| v.parse().ok()).unwrap_or(1);
+                ops.push(json!({ "op": "down", "button": b }));
+                i += 1;
+            }
+            "mouseup" => {
+                i += 1;
+                skip_flags(&mut i);
+                let b: i64 = args.get(i).and_then(|v| v.parse().ok()).unwrap_or(1);
+                ops.push(json!({ "op": "up", "button": b }));
+                i += 1;
+            }
             other => return Err(format!("no Wayland way to do xdotool {other}")),
         }
     }
@@ -121,8 +135,18 @@ pub fn self_test() -> Vec<(&'static str, bool)> {
         ("wayland: scroll down", xdotool_ops(&["click", "5"]).map(|o| o[0]["op"] == "scroll" && o[0]["steps"] == 1).unwrap_or(false)),
         ("wayland: key combo", xdotool_ops(&["key", "--clearmodifiers", "ctrl+a"]).map(|o| o[0]["combo"] == "ctrl+a").unwrap_or(false)),
         ("wayland: type keeps dashes", xdotool_ops(&["type", "--clearmodifiers", "--", "--help me"]).map(|o| o[0]["text"] == "--help me").unwrap_or(false)),
+        ("wayland: drag press and release", xdotool_ops(&["mousedown", "1", "mousemove", "--", "40", "50", "mouseup", "1"]).map(|o| o.len() == 3 && o[0]["op"] == "down" && o[2]["op"] == "up").unwrap_or(false)),
         ("wayland: unknown is an error", xdotool_ops(&["windowactivate", "1"]).is_err()),
+        ("label contains the spoken words", label_matches("10 Hours Spa Music - Relaxing", "10 Hours Spa Music")),
+        ("empty label is no match", !label_matches("", "Save")),
     ]
+}
+
+/// True when a control or OCR line is the words the user asked to click.
+pub fn label_matches(label: &str, want: &str) -> bool {
+    let a = label.trim().to_lowercase();
+    let b = want.trim().to_lowercase();
+    !a.is_empty() && !b.is_empty() && (a == b || a.contains(&b))
 }
 
 #[cfg(test)]

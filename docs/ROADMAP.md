@@ -57,6 +57,7 @@ Rules: never learn secrets (redaction already exists), and `_raw` stays read-onl
 - Streaming partials, smarter end-of-speech detection, and real **barge-in** (you talk over it and it stops at once).
 - Echo cancellation so it doesn't hear itself. Words list (your name, project names, Hindi/English mix) to raise accuracy.
 - Gemini Live stays as an option when you have quota. It is never the only route.
+- **Live** (Listening page, on by default): work starts from partials while you talk, a later correction steers, and the newest screen frame rides with the request. Classic still waits until you finish talking when Live is off.
 
 **Mouth: free local voices, several engines** (picked for a CPU-only laptop)
 - **Kokoro-82M** (Apache-2.0, ONNX): the main voice. Natural, faster than real time on CPU, dozens of voices

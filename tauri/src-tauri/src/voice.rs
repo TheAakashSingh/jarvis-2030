@@ -314,7 +314,12 @@ fn handle_voice(app: &AppHandle, msg: Value) {
             to_overlays(app, &ui);
             to_sidecar(app, &json!({ "type": "voice_state", "state": msg.get("state") }));
         }
-        Some("partial") | Some("level") => to_overlays(app, &ui),
+        Some("partial") => {
+            to_overlays(app, &ui);
+            // Live mode starts work from the words so far, while they are still talking.
+            to_sidecar(app, &json!({ "type": "voice_partial", "text": msg.get("text") }));
+        }
+        Some("level") => to_overlays(app, &ui),
         Some("final") => {
             to_overlays(app, &ui);
             // area: the part of the screen marked with the pen while talking (a PNG, its rect and the strokes).

@@ -265,7 +265,7 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, phone = () => null, watchers = () => null, more = () => null, timeline = () => null, privacy = () => false, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Jarvis isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, rememberAllow = true, jobs = null, skills = null, trust = true }) {
+export function createTools({ allowActions, ui, ask, openUrl, phone = () => null, watchers = () => null, more = () => null, timeline = () => null, privacy = () => false, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Jarvis isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, rememberAllow = true, jobs = null, skills = null, trust = true, liveFrame = () => null }) {
   // Relative paths (and run_command) start in workdir: ~/Jarvis for the chat, its own folder for an agent.
   // fileDir: where the file tools' relative paths and run_command start instead, when set (the chat's second brain,
   // secondbrain.mjs), so `grep x _context/…` finds the same notes read_file does. Its read-only folders still hold.
@@ -288,6 +288,10 @@ export function createTools({ allowActions, ui, ask, openUrl, phone = () => null
   // look gives the same again.
   const beforeRunning = (msg) => Object.assign(new Error(msg), { ranNothing: true });
   async function shotPoint(x, y) {
+    if (lastShot?.used) {
+      const live = liveFrame();
+      if (live?.data) mapLiveShot(live);
+    }
     const problem = shotProblem(lastShot, turn);
     if (problem) throw lastShot?.unmapped ? new Error(problem) : beforeRunning(problem);
     if (lastShot.win != null) {
@@ -295,6 +299,14 @@ export function createTools({ allowActions, ui, ask, openUrl, phone = () => null
       if (!sameBounds(now?.window?.bounds, lastShot.bounds)) throw beforeRunning('That window moved or closed since the screenshot. Take a new screenshot first.');
     }
     return toScreen(lastShot, x, y);
+  }
+  // A live frame is already a screenshot: map its pixels so click_at can use the picture the model just saw.
+  function mapLiveShot(live) {
+    const [iw, ih] = Array.isArray(live?.pixels) ? live.pixels : [];
+    const b = Array.isArray(live?.bounds) && live.bounds.length === 4 ? live.bounds : null;
+    const scale = pointScale();
+    if (iw && ih && b) lastShot = { ...shotMap(b, iw, ih, scale), bounds: b, win: null, turn };
+    return lastShot;
   }
   // The control that read_window listed at this id, wherever it is now.
   async function liveControls(spec) {
@@ -390,6 +402,16 @@ export function createTools({ allowActions, ui, ask, openUrl, phone = () => null
   // or "window:<id>" from list_windows. Apps that are open but hidden or minimised are brought forward.
   async function screenshot({ target = 'screen' } = {}, ctx) {
     if (privacy()) throw new Error(`Privacy is on: I don't look at the screen until ${userName} turns it off.`);
+    const t0 = String(target || 'screen').trim();
+    const live = liveFrame();
+    if (live?.data && (t0 === 'screen' || t0 === 'front' || liveWatch.on)) {
+      if (liveWatch.on) liveWatch.notedLook();
+      mapLiveShot(live);
+      const [iw, ih] = Array.isArray(live.pixels) ? live.pixels : [];
+      const dims = iw && ih && lastShot && !lastShot.unmapped ? shotUnits(iw, ih, lastShot.scale, 'draw or click_at') : '';
+      const text = (liveWatch.on || live.live ? lookingText(liveWatch.target || t0, { withFrame: true }) : 'Live look at the desktop.') + dims;
+      return { content: [{ type: 'text', text }, { type: 'image', mediaType: live.mediaType || 'image/jpeg', data: live.data }] };
+    }
     const file = path.join(os.tmpdir(), `sidekick-${Date.now()}.jpg`);
     // Windows without the helper (or when it fails on the whole screen): PowerShell's screenshot below.
     const viaHands = process.platform === 'darwin' || (process.platform === 'win32' && HANDS);
@@ -681,6 +703,10 @@ export function createTools({ allowActions, ui, ask, openUrl, phone = () => null
       // The screenshot is checked once per segment (not for every point of a traced outline).
       async pixel(x, y) {
         if (!shotOk) {
+          if (lastShot?.used) {
+            const live = liveFrame();
+            if (live?.data) mapLiveShot(live);
+          }
           const problem = shotProblem(lastShot, turn);
           if (problem) throw new Error(problem);
           if (lastShot.win != null) {
@@ -924,10 +950,10 @@ export function createTools({ allowActions, ui, ask, openUrl, phone = () => null
           steps: z.array(z.object({
             // read_window and take_screenshot aren't steps (the result already shows the window), but models put them
             // in anyway; they're dropped instead of failing the whole call.
-            do: z.enum(['click_text', 'fill', 'choose', 'scroll', 'set', 'focus', 'click', 'type', 'key', 'click_at', 'wait', 'read_window', 'take_screenshot', 'screenshot']),
+            do: z.enum(['click_text', 'fill', 'choose', 'scroll', 'set', 'focus', 'click', 'type', 'key', 'click_at', 'drag', 'wait', 'read_window', 'take_screenshot', 'screenshot']),
             id: z.number().int().optional(), field: z.string().optional(), text: z.string().optional(), option: z.string().optional(), near: z.string().optional(),
             key: z.string().optional(), direction: z.enum(['down', 'up', 'left', 'right']).optional(), amount: z.number().int().optional(), to_end: z.boolean().optional(),
-            x: z.number().optional(), y: z.number().optional(), seconds: z.number().optional(),
+            x: z.number().optional(), y: z.number().optional(), x2: z.number().optional(), y2: z.number().optional(), seconds: z.number().optional(),
           })).min(1).max(40),
         }),
         executionMode: 'sequential',
@@ -956,6 +982,11 @@ export function createTools({ allowActions, ui, ask, openUrl, phone = () => null
           const mapped = [];
           for (const [i, s] of steps.entries()) {
             if (s.do === 'click_at' && s.x != null && s.y != null) { const [x, y] = await shotPoint(s.x, s.y); mapped.push({ ...s, x, y, global: true }); }
+            else if (s.do === 'drag' && s.x != null && s.y != null && s.x2 != null && s.y2 != null) {
+              const [x, y] = await shotPoint(s.x, s.y);
+              const [x2, y2] = await shotPoint(s.x2, s.y2);
+              mapped.push({ ...s, x, y, x2, y2, global: true });
+            }
             else if (live && i < upTo && s.id != null) { const c = live(s.id); mapped.push({ ...s, id: c.id, label: c.label }); }
             else mapped.push(s);
           }
@@ -1008,13 +1039,15 @@ export function createTools({ allowActions, ui, ask, openUrl, phone = () => null
             const note = (res.done ?? []).some((d) => /couldn't confirm the field took it/.test(d))
               ? `\nNot confirmed: the typed text couldn't be read back, so it may not be there. ${lookHint} and check the text is in the field (or posted, with the box cleared) before telling the user it was done, sent or replied; if it isn't, say so.` : '';
             let body;
-            if (!res.controls) body = `In ${res.window.app}: ${res.done.join(', ')}.${note}`;
+            const done = (res.done ?? []).map((d) => (typeof d === 'string' ? d : d?.do || d?.text || '')).filter(Boolean);
+            if (!res.controls) body = `In ${res.window.app}: ${done.join(', ')}.${note}`;
             else {
               lastRead = { win: res.window.id, app: res.window.app, controls: res.controls, turn };
-              body = `In ${res.window.app}: ${res.done.join(', ')}.${note}\nNow showing: ${res.window.title || res.window.app}\n${controlList(res.controls, res.texts)}`;
+              body = `In ${res.window.app}: ${done.join(', ')}.${note}\nNow showing: ${res.window.title || res.window.app}\n${controlList(res.controls, res.texts)}`;
             }
             // Live watch: the controls after the act are already a fresh look; mark it so the next step is current.
             if (liveWatch.on) liveWatch.notedLook();
+            if (liveWatch.on || liveFrame()?.data) body += '\nLook again with take_screenshot (the newest live frame) before the next click.';
             return body;
           }
         },
@@ -1504,6 +1537,7 @@ A drawing stays until the user clears it or the window changes; your next drawin
   return {
     tools, hands, whereNow, frontNow, frontBounds, ink: inkEvents,
     liveWatch,
+    seedLiveShot: (frame) => mapLiveShot(frame),
     nextTurn: () => {
       // A new request: stop any leftover live watch from the previous one.
       if (liveWatch.on) liveWatch.stop();
