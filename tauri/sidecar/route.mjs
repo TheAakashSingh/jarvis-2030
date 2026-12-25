@@ -88,7 +88,7 @@ export const hybridOn = (heavy) => KINDS.some((k) => !!parseSpec(heavy?.[k]));
 const PROVIDER_WORDS = {
   anthropic: ['claude', 'anthropic'], openai: ['openai', 'chatgpt', 'gpt'], deepseek: ['deepseek'],
   xai: ['grok', 'xai'], moonshot: ['kimi', 'moonshot'], 'kimi-code': ['kimi'], glm: ['glm', 'zhipu'], minimax: ['minimax'],
-  xiaomi: ['mimo', 'xiaomi'], 'xiaomi-credits': ['mimo'], deepseek: ['deepseek'], sakana: ['fugu', 'sakana'], openrouter: ['openrouter'],
+  xiaomi: ['mimo', 'xiaomi'], 'xiaomi-credits': ['mimo'], sakana: ['fugu', 'sakana'], openrouter: ['openrouter'],
 };
 // Words in model names that say nothing about which model it is.
 const GENERIC = new Set(['claude', 'gpt', 'model', 'models', 'fast', 'preview', 'code', 'the', 'and', 'pro', 'max', 'ultra', 'plus', 'mini', 'lite', 'flash', 'high', 'speed', 'highspeed', 'ultraspeed', 'latest', 'new', 'turbo', 'free', 'instruct', 'chat']);

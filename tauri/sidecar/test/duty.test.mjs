@@ -1,7 +1,7 @@
 // Duty Officer gates and candidate picking. Run: npm test
 import assert from 'node:assert/strict';
 import {
-  canDutyTick, dutyKindPattern, dutyQuiet, dutyRunText, listenDutyMins, pickDutyCandidate, DUTY_MINS, DEFAULT_DUTY_MINS,
+  canDutyTick, dutyCooldown, dutyKindPattern, dutyQuiet, dutyRunText, listenDutyMins, pickDutyCandidate, DUTY_MINS, DEFAULT_DUTY_MINS,
 } from '../duty.mjs';
 
 assert.equal(listenDutyMins(15), 15);
@@ -67,5 +67,16 @@ assert.match(run, /Duty Officer/);
 assert.match(run, /Aakash approved/);
 assert.match(run, /Finish slides/);
 assert.match(run, /watch_screen/);
+
+// A task that ran rests before it can be picked again (the same goal used to rerun every 5 minutes).
+assert.equal(dutyCooldown({ kind: 'goal' }), 24 * 3600_000);
+assert.equal(dutyCooldown({ kind: 'commitment' }), 4 * 3600_000);
+assert.ok(dutyCooldown({ kind: 'other' }) > 60 * 60_000, 'unknown kinds still rest');
+{
+  const facts = [{ id: 'g1', text: 'Goal: ship Jarvis 2030' }];
+  const first = pickDutyCandidate({ facts });
+  assert.equal(first.key, 'duty:goal:g1');
+  assert.equal(pickDutyCandidate({ facts, snoozed: new Set([first.key]) }), null, 'a resting goal is not picked again');
+}
 
 console.log('duty ok');

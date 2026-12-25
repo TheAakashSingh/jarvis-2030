@@ -1,0 +1,141 @@
+/* The panel as a film-AI heads-up display: deep navy glass, arc-reactor cyan with a touch of gold, chamfered
+   frames with lit corners, thin type with wide tracking. Loaded after panel.css and only re-skins it: every page,
+   control and behaviour is panel.js's. Motion is gentle and stops for reduced motion. */
+:root {
+  --bg: #020b12;
+  --panel: #06141f;
+  --ink: #e4f6ff;
+  --accent: #58d6ff;
+  --accent-hi: #a6ecff;
+  --accent-lo: #36b4e0;
+  --accent-ink: #021622;
+  --gold: #ffc35a;
+  --line: #123447;
+  --line-hi: #1f5f80;
+  --line-hot: #3aa6d6;
+  --ok: #5cf2b0; --warn: #ffc35a; --bad: #ff6b6b;
+  --sans: "Inter", "Ubuntu", "Cantarell", "Segoe UI", system-ui, sans-serif;
+  --glow: 0 0 6px rgba(88, 214, 255, 0.55), 0 0 18px rgba(88, 214, 255, 0.18);
+}
+
+/* ---------- the frame: glass over a faint hex grid, a vignette, and a slow scan line ---------- */
+.frame {
+  font-family: var(--sans);
+  background:
+    radial-gradient(120% 80% at 50% -10%, rgba(88, 214, 255, 0.14), transparent 60%),
+    radial-gradient(90% 60% at 100% 110%, rgba(255, 195, 90, 0.06), transparent 60%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='48.5' viewBox='0 0 28 48.5'%3E%3Cpath d='M14 0l14 8.08v16.17L14 32.33 0 24.25V8.08zM14 48.5v-16.17' fill='none' stroke='%2358d6ff' stroke-opacity='0.06'/%3E%3C/svg%3E") 0 0 / 28px 48.5px,
+    var(--bg);
+  border: 1px solid var(--line-hi);
+  box-shadow: inset 0 0 40px rgba(88, 214, 255, 0.06);
+}
+.frame::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 50;
+  background: linear-gradient(to bottom, transparent 0, rgba(88, 214, 255, 0.05) 50%, transparent 100%) 0 -120px / 100% 120px no-repeat;
+  animation: hud-scan 7s linear infinite;
+}
+.frame { position: relative; }
+@keyframes hud-scan { to { background-position: 0 calc(100% + 120px); } }
+
+/* ---------- chamfered frames with lit corners (replaces the stepped pixel corners) ---------- */
+.px {
+  --s: 7px;
+  --notch: polygon(var(--s) 0, 100% 0, 100% calc(100% - var(--s)), calc(100% - var(--s)) 100%, 0 100%, 0 var(--s));
+  --bc: var(--line-hi);
+  --fill: rgba(6, 22, 34, 0.92);
+  --bw: 1px;
+}
+.px:hover { --bc: var(--line-hot); }
+.btn.px { letter-spacing: 0.14em; text-transform: uppercase; font-family: var(--sans); font-weight: 600; }
+.btn.primary { --bc: var(--accent); --fill: linear-gradient(180deg, #7fe3ff, #36b4e0); color: var(--accent-ink); }
+.btn.primary:hover { --fill: linear-gradient(180deg, #a6ecff, #58d6ff); }
+.btn.primary:not(:disabled) { filter: drop-shadow(0 0 8px rgba(88, 214, 255, 0.45)); }
+
+/* ---------- header: the arc-reactor core around the character, the name, the status ---------- */
+.head { padding: 8px var(--gut) 8px 10px; gap: 14px; border-bottom: 1px solid var(--line); background: linear-gradient(90deg, rgba(88, 214, 255, 0.07), transparent 55%); }
+.core { position: relative; flex: none; width: 84px; height: 84px; display: grid; place-items: center; }
+.core::before, .core::after { content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none; }
+/* Outer ring: ticks that turn slowly; inner ring: a gold arc that turns the other way. */
+.core::before {
+  background: repeating-conic-gradient(from 0deg, rgba(88, 214, 255, 0.85) 0 2deg, transparent 2deg 10deg);
+  -webkit-mask: radial-gradient(closest-side, transparent 88%, #000 89% 100%); mask: radial-gradient(closest-side, transparent 88%, #000 89% 100%);
+  animation: hud-spin 24s linear infinite;
+  filter: drop-shadow(0 0 4px rgba(88, 214, 255, 0.6));
+}
+.core::after {
+  inset: 7px;
+  background: conic-gradient(from 30deg, var(--gold) 0 70deg, transparent 70deg 180deg, rgba(88, 214, 255, 0.7) 180deg 250deg, transparent 250deg);
+  -webkit-mask: radial-gradient(closest-side, transparent 92%, #000 93% 100%); mask: radial-gradient(closest-side, transparent 92%, #000 93% 100%);
+  animation: hud-spin 14s linear infinite reverse;
+}
+@keyframes hud-spin { to { transform: rotate(360deg); } }
+.core .avatar { position: absolute; inset: 0; margin: auto; width: 100px; height: 74px; background: radial-gradient(closest-side, rgba(88, 214, 255, 0.18), transparent) 50% 60% / 70% 70% no-repeat; clip-path: circle(38px at 50% 52%); }
+.core .avatar[hidden] { display: none; }
+.head h1 { font-family: var(--sans); font-weight: 300; letter-spacing: 0.32em; text-transform: uppercase; color: var(--ink); text-shadow: var(--glow); }
+.head .ver { font-family: var(--mono); color: var(--accent-lo); }
+.head .led { border-radius: 50%; box-shadow: 0 0 8px var(--accent); }
+.head .by, .head .saying { font-family: var(--mono); font-size: var(--t-small); color: #8fc7dc; letter-spacing: 0.04em; }
+.head .saying { color: var(--gold); }
+
+/* ---------- side rail: thin lit bar on the page you're on ---------- */
+.split { border-top: 0; }
+.side { border-right: 1px solid var(--line); background: linear-gradient(180deg, rgba(88, 214, 255, 0.04), transparent 40%); }
+.navi.px { --notch: none; clip-path: none; background: transparent; font-family: var(--sans); letter-spacing: 0.1em; text-transform: uppercase; font-size: 11px; color: #9ec3d3; padding-inline-start: 14px; }
+.navi.px::before { clip-path: none; inset: 0; background: transparent; border-inline-start: 2px solid transparent; transition: background .2s, border-color .2s; }
+.navi:hover { color: var(--ink); }
+.navi:hover::before { background: rgba(88, 214, 255, 0.06); }
+.navi[aria-current="page"] { color: var(--accent-hi); font-weight: 600; text-shadow: var(--glow); }
+.navi[aria-current="page"]::before { background: linear-gradient(90deg, rgba(88, 214, 255, 0.18), transparent); border-inline-start-color: var(--accent); }
+.navi:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.navi .dot { border-radius: 50%; background: var(--gold); box-shadow: 0 0 6px var(--gold); }
+
+/* ---------- pages ---------- */
+.pane h2, .ghead h2, .mhead h2 { font-family: var(--sans); font-weight: 600; text-transform: uppercase; letter-spacing: 0.22em; font-size: 11px; color: var(--accent); }
+.pane h2::before, .ghead h2::before { content: "▸ "; color: var(--gold); }
+.list > li { border-bottom-color: rgba(88, 214, 255, 0.12); }
+.item .mark { border-radius: 50%; box-shadow: 0 0 6px currentColor; }
+.item .meta, .usage { font-family: var(--mono); color: #6fa2b8; }
+.tab[aria-selected="true"] { color: var(--accent-hi); box-shadow: inset 0 -2px 0 var(--accent); text-shadow: var(--glow); }
+
+/* Systems strip on Home: a lit ring per part (the Status page's rows). */
+.vitals { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.vital {
+  all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 10px 4px 8px; border: 1px solid var(--line); background: rgba(6, 22, 34, 0.7);
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  transition: border-color .2s, background .2s;
+}
+.vital:hover { border-color: var(--line-hot); background: rgba(88, 214, 255, 0.08); }
+.vital:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.vital .ring {
+  --c: var(--ok);
+  width: 26px; height: 26px; border-radius: 50%;
+  background: conic-gradient(var(--c) 0 var(--fillto, 100%), rgba(255, 255, 255, 0.08) 0);
+  -webkit-mask: radial-gradient(closest-side, transparent 66%, #000 68%); mask: radial-gradient(closest-side, transparent 66%, #000 68%);
+  filter: drop-shadow(0 0 5px var(--c));
+}
+.vital.warn .ring { --c: var(--warn); --fillto: 66%; }
+.vital.bad .ring { --c: var(--bad); --fillto: 25%; animation: hud-pulse 1.4s ease-in-out infinite; }
+@keyframes hud-pulse { 50% { opacity: 0.45; } }
+.vital .vname { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: #a9d4e4; }
+
+/* Status page lights match the rings. */
+.hlight.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); border-radius: 50%; }
+.hlight.warn { background: var(--warn); box-shadow: 0 0 8px var(--warn); border-radius: 50%; }
+.hlight.bad { background: var(--bad); box-shadow: 0 0 8px var(--bad); border-radius: 50%; }
+.hname { font-family: var(--sans); letter-spacing: 0.1em; text-transform: uppercase; font-size: 11px; }
+
+/* Look tiles: glass cards, the chosen one lit. */
+.looktile.px { --fill: rgba(6, 22, 34, 0.85); }
+.looktile[aria-checked="true"] { --bc: var(--accent); filter: drop-shadow(0 0 8px rgba(88, 214, 255, 0.35)); }
+.looktile .name { font-family: var(--sans); letter-spacing: 0.18em; }
+
+@media (prefers-reduced-motion: reduce) {
+  .frame::after, .core::before, .core::after, .vital.bad .ring { animation: none; }
+}
+
+/* Phone page: the setup steps, and the pairing code big enough to read across a room. */
+.steps { margin: 0; padding-inline-start: 18px; display: grid; gap: 6px; color: #b9dbe8; font-size: var(--t-body); }
+.paircode { font-family: var(--mono); font-size: 30px; letter-spacing: 0.35em; color: var(--gold); text-shadow: 0 0 12px rgba(255, 195, 90, 0.5); margin: 4px 0; }
+.pane details summary { cursor: pointer; color: #8fc7dc; font-size: var(--t-small); margin-bottom: 6px; }
+.pane p.bad { color: var(--bad); font-size: var(--t-small); }

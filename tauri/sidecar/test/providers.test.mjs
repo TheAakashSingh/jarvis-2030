@@ -1,7 +1,7 @@
 // What the setup guide offers to connect. Run: npm test
 import assert from 'node:assert/strict';
 import { AUTH_PROVIDERS, apiKeyStorageKeys, getAuthStorageKeys, getModelsForProvider, storageKeyProvider } from '@kenkaiiii/gg-core';
-import { KEY_LINKS, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from '../providers.mjs';
+import { KEY_LINKS, fallbackModel, keyCards, keyKinds, modelSees, seesImages, signInCards } from '../providers.mjs';
 import { SAFE, checkLink } from '../safety.mjs';
 
 const cards = signInCards(['anthropic', 'openai'], (id) => id === 'openai');
@@ -10,8 +10,8 @@ assert.deepEqual(cards.filter((c) => c.connected).map((c) => c.id), ['openai']);
 
 // Regression: only the providers in a <select> were offered, and it showed one name until opened.
 const keys = keyCards(AUTH_PROVIDERS, (id) => id === 'deepseek');
-assert.deepEqual(keys.map((k) => k.id), ['anthropic', 'openai', 'xai', 'kimi-code', 'moonshot', 'glm', 'minimax', 'xiaomi', 'xiaomi-credits', 'deepseek', 'sakana', 'opencode-go', 'opencode', 'openrouter', 'huggingface'],
-  'every kind of API key, Anthropic and OpenAI included; Kimi and Xiaomi have a plan key and a pay-per-token key');
+assert.deepEqual(keys.map((k) => k.id), ['anthropic', 'openai', 'gemini', 'xai', 'kimi-code', 'moonshot', 'glm', 'minimax', 'xiaomi', 'xiaomi-credits', 'deepseek', 'sakana', 'opencode-go', 'opencode', 'openrouter', 'huggingface'],
+  'every kind of API key, Anthropic, OpenAI and Gemini included; Kimi and Xiaomi have a plan key and a pay-per-token key');
 assert.equal(keys.find((k) => k.id === 'kimi-code').name, 'Kimi Code', 'short names, so each card is one line');
 assert.deepEqual(['opencode-go', 'opencode'].map((id) => keys.find((k) => k.id === id).name), ['OpenCode Go', 'OpenCode'], 'the two OpenCode keys have different names');
 assert.deepEqual(keys.filter((k) => k.connected).map((k) => k.id), ['deepseek']);
@@ -64,6 +64,9 @@ assert.equal(seesImages('deepseek', 'deepseek-v4-pro'), false);
 assert.equal(seesImages('opencode', 'opencode/glm-5.3'), false);
 assert.equal(seesImages('anthropic', 'glm-5.3'), false, 'checked against the provider asked about');
 assert.equal(seesImages('glm', 'no-such-model'), false);
+assert.equal(modelSees('local', 'qwen3:8b', { supportsImages: false }), false, 'a text-only local model cannot take a Live screenshot');
+assert.equal(modelSees('local', 'qwen3.5:4b', { supportsImages: true }), true);
+assert.equal(modelSees('deepseek', 'deepseek-v4-pro'), false);
 for (const p of AUTH_PROVIDERS.map((x) => x.value)) {
   const models = getModelsForProvider(p);
   if (models.length) assert.ok(models.some((m) => seesImages(p, m.id)), `${p}: has a model that can see images`);

@@ -43,7 +43,7 @@
     watchingOn = !!on;
     watchChip.style.display = watchingOn ? 'inline-flex' : 'none';
     const label = watchChip.querySelector('.watch-label');
-    if (label) label.textContent = watchingOn ? (target && target !== 'front' && target !== 'screen' ? `Watching · ${target}` : 'Watching') : 'Watching';
+    if (label) label.textContent = watchingOn ? (target === 'Live' ? 'Live' : target && target !== 'front' && target !== 'screen' ? `Watching · ${target}` : 'Watching') : 'Watching';
   };
   // Meeting notes: a small persistent chip so recording is never silent or invisible.
   const notesChip = document.createElement('div');
@@ -141,7 +141,7 @@
   const field = document.createElement('input');
   Object.assign(field.style, { position: 'fixed', left: '0', top: '0', width: '1px', height: '1px', opacity: '0', pointerEvents: 'none' });
   // Its name is its look's (the sidecar's LOOKS).
-  const NAMES = { jarvis: 'JARVIS', glayos: 'GlayOS', ultren: 'Ultren', sarah: 'Sarah', adrian: 'Adrian', rita: 'Rita X' };
+  const NAMES = { aku: 'Aku', jarvis: 'JARVIS', glayos: 'GlayOS', ultren: 'Ultren', sarah: 'Sarah', adrian: 'Adrian', rita: 'Rita X' };
   field.setAttribute('aria-label', 'Message for Jarvis');
   field.autocomplete = 'off'; field.spellcheck = false;
   document.addEventListener('DOMContentLoaded', () => document.body.appendChild(field));
@@ -503,7 +503,7 @@
       dropAutoListen();
       if (ask) finishAsk(null);
       endTalk();
-      heard = null;
+      if (heard) { heard.close(); heard = null; }
       panel()?.close();
       listenTake++;
       // Notch mode: the capsule listens (the cursor pill is switched off then, voice/wave.swift).
@@ -523,14 +523,15 @@
         Jarvis.sfx?.play('listen');
         return;
       }
-      listen = a.listen({ placeholder: m.mode === 'handsfree' ? 'Listening… tap again to send' : 'Listening…' });
+      if (!listen?.open) listen = a.listen({ placeholder: 'Listening' });
+      else listen.set('');
     } else if (m.type === 'partial') { listen?.set(m.text); if (notchOn()) N().heard(m.text); }
     else if (m.type === 'level') { listen?.level(m.v); if (notchOn()) N().level(m.v); }
     else if (m.type === 'state' && m.state === 'processing') listen?.processing();
     else if (m.type === 'final') {
       heardText = true;
       if (notchOn()) { N().heard(m.text); N().think(); }
-      // Keep what was heard on screen until the agent starts thinking.
+      // Keep the heard words on screen until the agent starts thinking.
       if (listen) { listen.set(m.text).processing(); heard = listen; listen = null; }
       Jarvis.sfx?.play('heard');
     } else if (m.type === 'state' && m.state === 'idle') {
@@ -540,7 +541,9 @@
       // Only for this take: a newer one (talking again within the 20 s) keeps its capsule.
       else if (notchOn()) { const take = listenTake; setTimeout(() => { if (take === listenTake && !responding && Jarvis.notch?.active) N().close(); }, 20000); }
       heardText = false;
-      listen?.close(); listen = null;
+      // Always-on Live goes idle only for a moment between takes: keep the Listening bubble if the next take is already coming.
+      const closing = listen; listen = null;
+      if (closing) { const take = listenTake; setTimeout(() => { if (take === listenTake && !listen?.open) closing.close(); }, 400); }
       if (heard) { const h = heard; setTimeout(() => { if (heard === h) { h.close(); heard = null; } }, 4000); }
     }
   }

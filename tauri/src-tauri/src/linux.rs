@@ -6,8 +6,9 @@
 // (the cursor over other apps, global shortcuts, grabbing the screen) is handled per feature below.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
@@ -339,7 +340,17 @@ fn save_fitted(shot: &gtk::gdk_pixbuf::Pixbuf, file: &str) -> Result<(i32, i32),
     let (w, h) = fit(shot.width(), shot.height(), SHOT_MAX);
     let out = if (w, h) == (shot.width(), shot.height()) { Some(shot.clone()) } else { shot.scale_simple(w, h, gtk::gdk_pixbuf::InterpType::Bilinear) };
     let out = out.ok_or("the screenshot couldn't be resized")?;
-    out.savev(file, "jpeg", &[("quality", "85")]).map_err(|e| e.to_string())?;
+    // The portal's picture carries an alpha channel, and the desktop's JPEG encoder (glycin on current GNOME)
+    // refuses Rgba8: it is flattened onto white first, so the JPEG has the three channels it wants.
+    let jpeg = if out.has_alpha() {
+        let flat = gtk::gdk_pixbuf::Pixbuf::new(gtk::gdk_pixbuf::Colorspace::Rgb, false, 8, w, h).ok_or("the screenshot couldn't be prepared")?;
+        flat.fill(0xffff_ffff);
+        out.composite(&flat, 0, 0, w, h, 0.0, 0.0, 1.0, 1.0, gtk::gdk_pixbuf::InterpType::Bilinear, 255);
+        flat
+    } else {
+        out
+    };
+    jpeg.savev(file, "jpeg", &[("quality", "85")]).map_err(|e| e.to_string())?;
     Ok((w, h))
 }
 
@@ -437,25 +448,312 @@ fn fade_overlays(app: &AppHandle, opacity: f64) {
 /// screenshot_done with the picture's size in pixels and the part of the desktop it covers (in the overlay's
 /// points), or with what went wrong. Main thread only.
 pub(crate) fn screenshot(app: &AppHandle, id: Value, file: String) {
-    let done = |app: &AppHandle, id: &Value, r: Result<(i32, i32), String>| {
+    capture(app, id, file, false);
+}
+
+/// Live mode: one frame of the desktop, without fading the overlay or waiting for it to hide. Replies
+/// live_frame_done. Main thread only.
+pub(crate) fn live_frame(app: &AppHandle, id: Value, file: String) {
+    capture(app, id, file, true);
+}
+
+/// Starts or stops the GNOME screen cast Live uses on Wayland. Off when the session ends, privacy, or Stop.
+pub(crate) fn live_cast(on: bool) {
+    std::thread::spawn(move || {
+        if on {
+            let _ = start_live_pipe();
+        } else {
+            let _ = stop_cast();
+        }
+    });
+}
+
+struct Cast {
+    conn: zbus::Connection,
+    session: String,
+    node: u32,
+}
+
+static CAST: Mutex<Option<Cast>> = Mutex::new(None);
+
+struct LivePipe {
+    child: Child,
+    stem: String,
+}
+
+static PIPE: Mutex<Option<LivePipe>> = Mutex::new(None);
+
+fn stop_pipe() {
+    if let Some(mut pipe) = PIPE.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let _ = pipe.child.kill();
+        let _ = pipe.child.wait();
+        if let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with(&pipe.stem) {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+}
+
+fn stop_cast() -> Result<(), String> {
+    stop_pipe();
+    let held = CAST.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let Some(cast) = held else { return Ok(()) };
+    zbus::block_on(async {
+        let session = zbus::Proxy::new(&cast.conn, "org.gnome.Mutter.ScreenCast", cast.session.as_str(), "org.gnome.Mutter.ScreenCast.Session")
+            .await
+            .map_err(|e| e.to_string())?;
+        session.call::<_, _, ()>("Stop", &()).await.map_err(|e| e.to_string())
+    })
+}
+
+fn cast_node() -> Result<u32, String> {
+    if let Some(cast) = CAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        return Ok(cast.node);
+    }
+    let started = zbus::block_on(start_cast_async())?;
+    let node = started.node;
+    *CAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(started);
+    Ok(node)
+}
+
+async fn start_cast_async() -> Result<Cast, String> {
+    use std::collections::HashMap;
+    use futures_core::Stream;
+    use zbus::{Connection, OwnedObjectPath, Proxy, Variant as V};
+    let err = |e: zbus::Error| e.to_string();
+    let conn = Connection::session().await.map_err(err)?;
+    let screencast = Proxy::new(&conn, "org.gnome.Mutter.ScreenCast", "/org/gnome/Mutter/ScreenCast", "org.gnome.Mutter.ScreenCast")
+        .await
+        .map_err(err)?;
+    let empty: HashMap<&str, V> = HashMap::new();
+    let session: OwnedObjectPath = screencast.call("CreateSession", &(empty,)).await.map_err(err)?;
+    let session_path = session.as_str().to_string();
+    let started = async {
+        let session_proxy = Proxy::new(&conn, "org.gnome.Mutter.ScreenCast", session_path.as_str(), "org.gnome.Mutter.ScreenCast.Session")
+            .await
+            .map_err(err)?;
+        let mut props: HashMap<&str, V> = HashMap::new();
+        props.insert("cursor-mode", V::from(1u32));
+        // An empty connector is the primary monitor.
+        let stream: OwnedObjectPath = session_proxy.call("RecordMonitor", &("", props)).await.map_err(err)?;
+        let stream_proxy = Proxy::new(&conn, "org.gnome.Mutter.ScreenCast", stream.as_str(), "org.gnome.Mutter.ScreenCast.Stream")
+            .await
+            .map_err(err)?;
+        let added = stream_proxy.receive_signal("PipeWireStreamAdded").await.map_err(err)?;
+        let mut added = std::pin::pin!(added);
+        session_proxy.call::<_, _, ()>("Start", &()).await.map_err(err)?;
+        let next = std::future::poll_fn(|cx| added.as_mut().poll_next(cx));
+        let msg = within(Duration::from_secs(5), next)
+            .await
+            .ok_or("GNOME didn't start the screen cast.")?
+            .ok_or("The screen cast was dropped.")?;
+        let node: u32 = msg.body().deserialize().map_err(err)?;
+        Ok::<u32, String>(node)
+    }
+    .await;
+    match started {
+        Ok(node) => Ok(Cast { conn, session: session_path, node }),
+        Err(e) => {
+            if let Ok(session_proxy) = Proxy::new(&conn, "org.gnome.Mutter.ScreenCast", session_path.as_str(), "org.gnome.Mutter.ScreenCast.Session").await {
+                let _ = session_proxy.call::<_, _, ()>("Stop", &()).await;
+            }
+            Err(e)
+        }
+    }
+}
+
+fn pipe_alive() -> bool {
+    let mut held = PIPE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(pipe) = held.as_mut() else { return false };
+    match pipe.child.try_wait() {
+        Ok(None) => true,
+        _ => {
+            held.take();
+            false
+        }
+    }
+}
+
+fn start_live_pipe() -> Result<(), String> {
+    if pipe_alive() {
+        return Ok(());
+    }
+    stop_pipe();
+    let node = cast_node()?;
+    let stem = format!("jarvis-live-{}-", std::process::id());
+    let location = std::env::temp_dir().join(format!("{stem}%05d.jpg"));
+    let child = Command::new("gst-launch-1.0")
+        .args([
+            "-q",
+            "pipewiresrc",
+            &format!("path={node}"),
+            "do-timestamp=true",
+            "!",
+            "videoconvert",
+            "!",
+            "videorate",
+            "!",
+            "video/x-raw,framerate=8/1",
+            "!",
+            "jpegenc",
+            "quality=70",
+            "!",
+            "multifilesink",
+            &format!("location={}", location.display()),
+            "max-files=3",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("gst-launch-1.0: {e}"))?;
+    *PIPE.lock().unwrap_or_else(|e| e.into_inner()) = Some(LivePipe { child, stem });
+    Ok(())
+}
+
+fn newest_pipe_frame() -> Option<PathBuf> {
+    let stem = PIPE.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.stem.clone();
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    let entries = std::fs::read_dir(std::env::temp_dir()).ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with(&stem) || !name.ends_with(".jpg") {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.len() < 32 {
+            continue;
+        }
+        let Ok(modified) = meta.modified() else { continue };
+        if best.as_ref().map(|(t, _)| modified > *t).unwrap_or(true) {
+            best = Some((modified, path));
+        }
+    }
+    best.map(|(_, path)| path)
+}
+
+fn grab_pipe_frame(file: &str) -> Result<(i32, i32), String> {
+    start_live_pipe()?;
+    let t0 = Instant::now();
+    loop {
+        if let Some(src) = newest_pipe_frame() {
+            let loaded = gtk::gdk_pixbuf::Pixbuf::from_file(&src).map_err(|e| e.to_string())?;
+            return save_fitted(&loaded, file);
+        }
+        if t0.elapsed() > Duration::from_millis(2000) {
+            return Err("the screen cast gave no picture".into());
+        }
+        if !pipe_alive() {
+            return Err("the screen cast stopped".into());
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
+fn grab_pipewire(node: u32, dest: &str) -> Result<(), String> {
+    let mut child = Command::new("gst-launch-1.0")
+        .args([
+            "-q",
+            "pipewiresrc",
+            &format!("path={node}"),
+            "num-buffers=1",
+            "do-timestamp=true",
+            "!",
+            "videoconvert",
+            "!",
+            "jpegenc",
+            "quality=70",
+            "!",
+            "filesink",
+            &format!("location={dest}"),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("gst-launch-1.0: {e}"))?;
+    let t0 = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if status.success() && Path::new(dest).is_file() {
+                    return Ok(());
+                }
+                let mut err = String::new();
+                if let Some(mut stderr) = child.stderr.take() {
+                    use std::io::Read;
+                    let _ = stderr.read_to_string(&mut err);
+                }
+                return Err(if err.trim().is_empty() { "the screen cast gave no picture".into() } else { err.trim().chars().take(200).collect() });
+            }
+            Ok(None) if t0.elapsed() > Duration::from_secs(3) => {
+                let _ = child.kill();
+                return Err("the screen cast timed out".into());
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+}
+
+/// Wayland Live: keep a GNOME screen cast and a GStreamer pipe open, and copy the newest JPEG.
+/// Falls back to one-shot gst-launch, then the portal, if the pipe cannot start.
+fn grab_wayland_live(file: &str) -> Result<(i32, i32), String> {
+    match grab_pipe_frame(file) {
+        Ok(size) => return Ok(size),
+        Err(_) => stop_pipe(),
+    }
+    let node = match cast_node() {
+        Ok(node) => node,
+        Err(e) => {
+            let _ = stop_cast();
+            return Err(e);
+        }
+    };
+    let tmp = format!("{file}.cast.jpg");
+    let grabbed = grab_pipewire(node, &tmp).and_then(|_| {
+        let loaded = gtk::gdk_pixbuf::Pixbuf::from_file(&tmp).map_err(|e| e.to_string());
+        let _ = std::fs::remove_file(&tmp);
+        loaded.and_then(|p| save_fitted(&p, file))
+    });
+    if grabbed.is_err() {
+        let _ = stop_cast();
+        let _ = std::fs::remove_file(&tmp);
+    }
+    grabbed
+}
+
+fn capture(app: &AppHandle, id: Value, file: String, live: bool) {
+    let kind = if live { "live_frame_done" } else { "screenshot_done" };
+    let done = move |app: &AppHandle, id: &Value, r: Result<(i32, i32), String>| {
         let msg = match r {
-            Ok((w, h)) => json!({ "type": "screenshot_done", "id": id, "ok": true, "pixels": [w, h], "bounds": desktop_bounds(app) }),
-            Err(e) => json!({ "type": "screenshot_done", "id": id, "ok": false, "error": e }),
+            Ok((w, h)) => json!({ "type": kind, "id": id, "ok": true, "pixels": [w, h], "bounds": desktop_bounds(app) }),
+            Err(e) => json!({ "type": kind, "id": id, "ok": false, "error": e }),
         };
         crate::to_sidecar(app, &msg);
     };
-    // Long enough for the compositor to draw a frame without the overlays.
+    // Long enough for the compositor to draw a frame without the overlays. Live keeps them: the model should
+    // see the same screen the user sees, including Jarvis.
     const CLEAR: Duration = Duration::from_millis(150);
-    fade_overlays(app, 0.0);
+    if !live {
+        fade_overlays(app, 0.0);
+    }
     let app = app.clone();
-    // X11 session, or Wayland with XWayland (we force GDK_BACKEND=x11): grab the root window. Avoids the
-    // desktop portal's "allow?" dialog that can leave the UI feeling stuck for up to a minute.
-    let use_x11 = session() == Session::X11 || std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty());
+    // A real X11 session: grab the root window, no portal dialog. Not on Wayland, even with XWayland there:
+    // its root window holds only X11 apps and comes back black (GNOME) or fails, so the portal reads it.
+    let use_x11 = session() == Session::X11;
     if use_x11 {
-        gtk::glib::timeout_add_local_once(CLEAR, move || {
+        let grab = move || {
             match grab_root() {
                 Ok(p) => {
-                    fade_overlays(&app, 1.0);
+                    if !live { fade_overlays(&app, 1.0); }
                     done(&app, &id, save_fitted(&p, &file));
                 }
                 Err(e) => {
@@ -472,26 +770,42 @@ pub(crate) fn screenshot(app: &AppHandle, id: Value, file: String) {
                         });
                         let app3 = app2.clone();
                         let _ = app2.run_on_main_thread(move || {
-                            fade_overlays(&app3, 1.0);
+                            if !live { fade_overlays(&app3, 1.0); }
                             done(&app3, &id2, r);
                         });
                     });
                 }
             }
-        });
+        };
+        if live {
+            grab();
+        } else {
+            gtk::glib::timeout_add_local_once(CLEAR, grab);
+        }
         return;
     }
     std::thread::spawn(move || {
-        std::thread::sleep(CLEAR);
-        let shot = portal_screenshot();
+        if !live {
+            std::thread::sleep(CLEAR);
+        }
+        let portal = || {
+            portal_screenshot().and_then(|path| {
+                let loaded = gtk::gdk_pixbuf::Pixbuf::from_file(&path).map_err(|e| e.to_string());
+                // The portal keeps its picture (in Pictures, on most desktops): this one was only for the question asked.
+                remove_portal_file(&path);
+                loaded.and_then(|p| save_fitted(&p, &file))
+            })
+        };
+        // Live on Wayland: GNOME's screen cast is fast enough to look while clicking. The portal is the backup.
+        let r = if live {
+            grab_wayland_live(&file).or_else(|_| portal())
+        } else {
+            portal()
+        };
         let app2 = app.clone();
-        let _ = app.run_on_main_thread(move || fade_overlays(&app2, 1.0));
-        let r = shot.and_then(|path| {
-            let loaded = gtk::gdk_pixbuf::Pixbuf::from_file(&path).map_err(|e| e.to_string());
-            // The portal keeps its picture (in Pictures, on most desktops): this one was only for the question asked.
-            remove_portal_file(&path);
-            loaded.and_then(|p| save_fitted(&p, &file))
-        });
+        if !live {
+            let _ = app.run_on_main_thread(move || fade_overlays(&app2, 1.0));
+        }
         let app2 = app.clone();
         let _ = app.run_on_main_thread(move || done(&app2, &id, r));
     });
@@ -768,5 +1082,21 @@ mod tests {
         assert_eq!(session_from(None, Some("wayland-1")), Session::Wayland);
         assert_eq!(session_from(Some("Wayland"), None), Session::Wayland);
         assert_eq!(session_from(Some("tty"), Some("wayland-0")), Session::Wayland, "a compositor started from a console");
+    }
+
+    #[test]
+    fn a_gnome_screen_cast_can_grab_a_live_frame() {
+        if std::env::var("JARVIS_TEST_CAST").ok().as_deref() != Some("1") {
+            return;
+        }
+        let file = std::env::temp_dir().join(format!("jarvis-cast-test-{}.jpg", std::process::id()));
+        let path = file.to_str().unwrap();
+        let size = grab_wayland_live(path).expect("GNOME screen cast");
+        assert!(size.0 > 0 && size.1 > 0, "the frame has a size");
+        assert!(file.is_file(), "the JPEG was written");
+        let again = grab_wayland_live(path).expect("the same cast still works");
+        assert_eq!(again, size);
+        stop_cast().ok();
+        let _ = std::fs::remove_file(&file);
     }
 }

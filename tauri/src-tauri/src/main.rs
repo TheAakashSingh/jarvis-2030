@@ -1845,19 +1845,29 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
             }
         }
         #[cfg(target_os = "linux")]
+        Some("live_frame") => {
+            if let Some(file) = msg.get("file").and_then(Value::as_str) {
+                linux::live_frame(app, msg.get("id").cloned().unwrap_or(Value::Null), file.to_owned());
+            }
+        }
+        #[cfg(target_os = "linux")]
+        Some("live_cast") => {
+            linux::live_cast(msg.get("on").and_then(Value::as_bool) == Some(true));
+        }
+        #[cfg(target_os = "linux")]
         Some("clipboard") => {
             if let Some(text) = msg.get("text").and_then(Value::as_str) {
                 linux::set_clipboard(text);
             }
             to_sidecar(app, &json!({ "type": "clipboard_done", "id": msg.get("id"), "ok": msg.get("text").is_some_and(Value::is_string) }));
         }
-        // Live mode (a Gemini Live call, switched on by voice_config's live): live_capture streams the open call's mic
-        // (echo-cancelled 16 kHz PCM, back as live_pcm). macOS helper only.
+        // Live mode: live_capture streams the open take's mic (16 kHz PCM, back as live_pcm) for GPT-Live.
         Some("live_capture") => to_voice(app, &json!({ "cmd": "live_capture", "on": msg.get("on").and_then(Value::as_bool) == Some(true) })),
         // `jarvis --talk` (Linux): start a take, or send the one under way.
         Some("talk_toggle") => to_voice(app, &json!({ "cmd": "toggle" })),
         // Jarvis is answering or speaking: the wake word waits, so it can't wake itself.
         Some("wake_hold") => to_voice(app, &json!({ "cmd": "wake_hold", "on": msg.get("on").and_then(Value::as_bool) == Some(true) })),
+        Some("deaf") => to_voice(app, &json!({ "cmd": "deaf", "on": msg.get("on").and_then(Value::as_bool) == Some(true) })),
         // Esc while it's listening: drop the take.
         Some("listen_cancel") => to_voice(app, &json!({ "cmd": "cancel" })),
         // Notch mode: the capsule at the notch shows the listening, so the pill by the cursor stays off.

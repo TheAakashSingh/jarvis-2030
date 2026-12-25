@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import { instantOnPartial, matchInstant } from '../instant.mjs';
+
+assert.equal(matchInstant('scroll down').kind, 'scroll');
+assert.equal(matchInstant('scroll down').direction, 'down');
+assert.equal(matchInstant('please scroll up a bit').amount, 2);
+assert.equal(matchInstant('page down').amount, 10);
+assert.equal(matchInstant('next tab').key, 'ctrl+tab');
+assert.equal(matchInstant('previous tab').key, 'ctrl+shift+tab');
+assert.equal(matchInstant('zoom in').key, 'ctrl+equal');
+assert.equal(matchInstant('reload').key, 'ctrl+r');
+assert.equal(matchInstant('go back').key, 'alt+left');
+assert.equal(matchInstant('find').key, 'ctrl+f');
+assert.equal(matchInstant('pause that').key, 'k');
+assert.equal(matchInstant('open chrome').target, 'chrome');
+assert.equal(matchInstant('open YouTube').kind, 'open');
+assert.equal(matchInstant('move the mouse to the center').kind, 'move');
+assert.equal(matchInstant('click').kind, 'click');
+assert.equal(matchInstant('double click').count, 2);
+assert.equal(matchInstant('right click').button, 3);
+assert.equal(matchInstant('press enter').key, 'Return');
+assert.equal(matchInstant('type hello').text, 'hello');
+assert.equal(matchInstant('type a reply to Anna'), null, 'a typed sentence stays with the planner');
+assert.equal(matchInstant('again', { kind: 'scroll', direction: 'down', amount: 3, at: Date.now() }).kind, 'scroll');
+assert.equal(matchInstant('again'), null, 'again without a recent scroll is not instant');
+assert.equal(matchInstant('scroll down and click play'), null, 'a longer task stays with the planner');
+assert.equal(matchInstant('open chrome and search youtube'), null);
+assert.equal(matchInstant('play spa music'), null, 'play with a title is a task, not a media key');
+assert.equal(instantOnPartial('open chrome'), null, 'open waits so a longer sentence can follow');
+assert.equal(instantOnPartial('click'), null, 'click waits so "click Settings" can follow');
+assert.equal(instantOnPartial('scroll down').kind, 'scroll');
+assert.equal(matchInstant('hey jarvis scroll down please').kind, 'scroll');
+
+console.log('instant: ok');

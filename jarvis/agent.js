@@ -154,6 +154,8 @@
     const tctx = tcan.getContext('2d');
     let b = null, dying = [], now = 0, W = 800, H = 600, mouthT = 0, mouthMode = null, gestT = 0;
     let tool = null, lastPose = null, lookAt = null, actUntil = 0, typedAt = -9;
+    // Aku (the 3D character) is drawn only while it's the chosen look, once its model has loaded.
+    const akuOn = () => !!R.akuAvatar?.ready && k.look === 'aku';
     // Context handed to tool performances (agent-tools.js): timing, sounds and the face; the task tag shows the rest.
     const C = {
       k, sq: k.sq, face, S: k.S,
@@ -624,6 +626,22 @@
       }
       const tail = speechTail > 0.05 ? { side, at: across ? tip[0] : tip[1], to: tip, w: 14 * speechTail } : null;
       G.chrome(ctx, f.x, f.y, f.w, f.h, { tail });
+      // Skydive-style listen: a breathing glow and a blinking pip, with the live words underneath.
+      if (bb.input?.listen && !bb.closing) {
+        const pulse = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(now * 4.4));
+        const lv = bb.input.level || 0;
+        ctx.save();
+        ctx.shadowColor = G.rgba(G.ACC, 0.35 + lv * 0.45);
+        ctx.shadowBlur = 8 + 12 * pulse + lv * 10;
+        ctx.strokeStyle = G.rgba(G.ACC, 0.28 + 0.5 * pulse);
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(f.x + 1, f.y + 1, f.w - 2, f.h - 2);
+        const blink = bb.input.processing || Math.sin(now * 7) > -0.15;
+        ctx.globalAlpha *= blink ? 1 : 0.25;
+        ctx.fillStyle = G.HOT;
+        ctx.beginPath(); ctx.arc(f.x + 12, f.y + f.h - 10, 3.2, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
       // A light running along the top edge while words arrive or it waits for typing.
       const streaming = bb.kind !== 'thought' && (bb.shown < bb.text.length || (bb.input?.focused && !bb.input.processing && !bb.closing));
       if (streaming && f.w > 40) {
@@ -644,7 +662,7 @@
       }
       // Listening: the voice level as thin glowing bars under the transcript, a sweep while it's finished off.
       if (bb.input?.listen) {
-        const inp = bb.input, mh = METER * P, x0 = f.x + padX(bb), x1 = f.x + f.w - padX(bb), bot = f.y + f.h - padY(bb);
+        const inp = bb.input, mh = METER * P, x0 = f.x + padX(bb) + 12, x1 = f.x + f.w - padX(bb), bot = f.y + f.h - padY(bb);
         const n = Math.max(1, Math.floor((x1 - x0) / 5));
         while (inp.levels.length < n) inp.levels.unshift(0);
         if (inp.levels.length > n) inp.levels.splice(0, inp.levels.length - n);
@@ -993,7 +1011,7 @@
         ensureShown();
         const h = open('speech', '', { stream: true });
         const bb = b;
-        bb.input = { placeholder: opts.placeholder ?? 'Listening…', focused: true, caretAt: now, listen: true, level: 0, target: 0, levels: [], processing: false };
+        bb.input = { placeholder: opts.placeholder ?? 'Listening', focused: true, caretAt: now, listen: true, level: 0, target: 0, levels: [], processing: false };
         bb.wait = 0;
         k.S('listen');
         return {
@@ -1293,13 +1311,13 @@
           if (dying[i].closing > 0.35) { dying[i].closed.resolve(); dying.splice(i, 1); }
         }
       },
-      gridOver: () => { R.akuAvatar?.clearBodyLeds?.(k); },
+      gridOver: () => { if (akuOn()) R.akuAvatar.clearBodyLeds?.(k); },
       // The area drawn off the grid (bubbles, their tails, the task tag), so the patch on screen covers it.
       extent: () => {
         if (!stage()) return null;
         let e = null;
         const add = (x0, y0, x1, y1) => { e = e ? [Math.min(e[0], x0), Math.min(e[1], y0), Math.max(e[2], x1), Math.max(e[3], y1)] : [x0, y0, x1, y1]; };
-        if (R.akuAvatar?.ready) {
+        if (akuOn()) {
           const rad = k.R * 1.9, ox = lastPose?.ox ?? 0, oy = lastPose?.oy ?? 0;
           add(m.x + ox - rad, m.y + oy - rad * 1.3, m.x + ox + rad, m.y + oy + rad * 0.9);
         }
@@ -1318,16 +1336,20 @@
       },
       // Nothing drawn outside the LED grid this frame, so the grid alone decides whether the picture changed.
       // Keep painting while the 3D face is animating (idle loop included).
-      quiet: () => !b && !dying.length && !tool && !R.akuAvatar?.needsPaint,
+      quiet: () => !b && !dying.length && !tool && !akuOn(),
       over: (ctx, env) => {
         if (!stage()) return;
         // 3D Aku face under bubbles: talk / wave / walk / dance / idle from the GLB.
-        if (R.akuAvatar?.ready) {
+        if (akuOn()) {
           const talking = !!(b && (b.shown < b.text.length || R.voiceOut?.playing?.())) || !!R.voiceOut?.playing?.();
           const waving = k.presence === 'in' || lastPose?.mode === 'listen' || (typeof actUntil === 'number' && now < actUntil && lastPose?.mouth == null && b?.mood === 'happy');
           const walking = !!(m.drive || station.moving || m.flung);
           const dancing = b?.mood === 'happy' && !talking;
-          R.akuAvatar.syncFromAgent(k, { talk: talking, wave: waving && !talking, walk: walking && !talking, dance: dancing });
+          // The face: the mouth follows the voice's loudness, the smile its feeling (or the bubble's mood when quiet).
+          const voiceOn = !!R.voiceOut?.playing?.();
+          R.akuAvatar.syncFromAgent(k, { talk: talking, wave: waving && !talking, walk: walking && !talking, dance: dancing,
+            talking, level: voiceOn ? R.voiceOut.level?.() ?? 0 : (talking ? 0.25 + 0.25 * Math.sin(now / 70) : 0),
+            feel: (voiceOn ? R.voiceOut.feel?.() : null) ?? b?.mood ?? null });
           R.akuAvatar.blit(ctx, k, lastPose?.ox ?? 0, lastPose?.oy ?? 0);
         }
         // The tag goes under every bubble, so it can never cover the words or the Allow and Don't allow buttons of the

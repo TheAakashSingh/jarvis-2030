@@ -68,7 +68,7 @@ assert.match(drawText, /their score comes to you with their next message, so say
 assert.match(drawText, /your reply after draw never repeats or rephrases it \(no restating the steps\)/, 'beat lines are not said again');
 // A quiz answered on screen reaches the model with the next message, once, and never from an older conversation.
 assert.match(side, /m\.type === 'quiz_done'\) onQuizDone\(/, 'the overlay reports a finished quiz');
-assert.match(side, /const onScreen = \[takeQuizNote\(\), ink\.listNote\(\)\]\.filter\(Boolean\)\.join\(' '\);[^]{0,400}?const stamped = `\[\$\{stampNow\(\)\}\] \$\{text\}\$\{onScreen \? `\\n\(\$\{onScreen\}\)` : ''\}/, 'the score, and lists changed on their cards (#115), ride along with their next message');
+assert.match(side, /const onScreen = \[takeQuizNote\(\), ink\.listNote\(\), remoteTurn \? PHONE_NOTE : ''\]\.filter\(Boolean\)\.join\(' '\);[^]{0,400}?const stamped = `\[\$\{stampNow\(\)\}\] \$\{text\}\$\{onScreen \? `\\n\(\$\{onScreen\}\)` : ''\}/, 'the score, and lists changed on their cards (#115), ride along with their next message (and, from the phone, that it came from the phone)');
 assert.match(side, /const stamped = [^\n]*\$\{onScreen \? `\\n\(\$\{onScreen\}\)` : ''\}\$\{along\}`;/, "untold agent news rides along with their message");
 assert.match(side, /newSession\(config\.provider, config\.model\); liveBlocks\.clear\(\); agent = null; pendingFold = null; lastInput = null; quizDone = null;/, 'a new conversation drops it');
 // Background agents: one short paragraph says when to start one (only when asked, or after offering long hands-off
@@ -138,6 +138,13 @@ console.log('prompt (live handoff) tests: passed');
   const at = side.indexOf('\nSpeed: '), ownCode = side.indexOf('\nOn screen or in an app: ');
   assert.ok(ownCode > at && ownCode < side.indexOf('\nSeveral things in one request'), 'right after Speed, where the tools are described');
   assert.match(side, /\nOn screen or in an app: [^\n]*use the screen tools directly[^\n]*never read, search or run commands on Jarvis's own code or tool definitions/, 'no reading its own source first');
+  assert.match(side, /click_at uses its pixels/, 'Live mode says the attached picture is already a screenshot');
+  assert.match(side, /Never read Jarvis source to learn how clicking works/, 'Live mode forbids source hunting for clicks');
+  assert.match(side, /Stay on the attached screen/, 'Live mode keeps a screen request on the screen');
+  assert.match(side, /interruptQuietly\('listening'\)/, 'listening still stops a non-Live reply');
+  assert.match(side, /liveBusy/, 'Live work is not stopped just because they started talking again');
+  assert.match(side, /holdWake\(!\(note === 'live'\)\)/, 'Live work does not pause the wake word for the whole turn');
+  assert.match(side, /seesModel\(config\.provider, config\.model/, 'a screenshot is not sent to a model that cannot see');
   assert.match(side, /watch_screen first/, 'multi-step screen work uses live watch');
   assert.match(side, /Build–test–fix like a human/, 'Cursor→browser fix loop is in the system prompt');
   assert.match(side, /Duty Officer \(when live state says Duty is on\)/, 'Duty Officer rules are in the system prompt');

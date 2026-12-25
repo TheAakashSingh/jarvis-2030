@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
+
 /// Mono, any rate in, 16 kHz out. Each output sample averages the input it covers (a box filter),
 /// which is enough anti-aliasing for speech.
 pub struct Resampler {
@@ -54,11 +55,12 @@ pub struct Sink {
     channels: usize,
     mono: Vec<f32>,
     out: Vec<f32>,
+    deaf: Arc<AtomicBool>,
 }
 
 impl Sink {
-    pub fn new(buf: Arc<Mutex<Vec<f32>>>, tx: Sender<Ev>) -> Self {
-        Sink { buf, tx, resampler: None, channels: 1, mono: Vec::new(), out: Vec::new() }
+    pub fn with_deaf(buf: Arc<Mutex<Vec<f32>>>, tx: Sender<Ev>, deaf: Arc<AtomicBool>) -> Self {
+        Sink { buf, tx, resampler: None, channels: 1, mono: Vec::new(), out: Vec::new(), deaf }
     }
 
     fn start(&mut self, rate: u32, channels: usize) {
@@ -77,6 +79,10 @@ impl Sink {
         let rms = (self.mono.iter().map(|s| s * s).sum::<f32>() / self.mono.len() as f32).sqrt();
         // Same scale as the Mac helper: about -55 dB is silence, -15 dB is loud speech.
         let level = ((20.0 * rms.max(1e-7).log10() as f64 + 55.0) / 40.0).clamp(0.0, 1.0);
+        if self.deaf.load(Ordering::Relaxed) {
+            let _ = self.tx.send(Ev::Level(0.0));
+            return;
+        }
         self.out.clear();
         if let Some(r) = self.resampler.as_mut() {
             r.push(&self.mono, &mut self.out);

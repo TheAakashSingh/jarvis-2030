@@ -51,7 +51,8 @@
       // default) or a character from jarvis/people.js ('sarah', 'adrian', 'rita', 'ultren', 'glayos'). Moves, sizes and
       // everything else are shared. Any other look (a gone one) is JARVIS; 'classic', the goo blob and its arrow, is
       // only drawn when a page has no jarvis.js.
-      const drawn = (l) => (l === 'jarvis' ? Jarvis.jarvis : Jarvis.people?.[l]);
+      // 'aku' is the 3D character (aku-avatar.js, drawn by agent.js over a cleared body), standing on JARVIS's body.
+      const drawn = (l) => (l === 'jarvis' || l === 'aku' ? Jarvis.jarvis : Jarvis.people?.[l]);
       const pickLook = (l) => (drawn(l) ? l : drawn('jarvis') ? 'jarvis' : 'classic');
       let look = pickLook(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('look') : null);
       const jst = { spin: 0, dt: 0.016 };

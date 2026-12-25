@@ -274,7 +274,8 @@ console.log('store tests: all passed');
 // Folding old turns into a summary: when, what, and only onto the same start.
 {
   const S8 = await import('../store.mjs?fold');
-  assert.equal(S8.compactTrigger(100_000, undefined), 75_000, '75 % of the request budget');
+  assert.equal(S8.compactTrigger(40_000, undefined), 30_000, '75 % of the request budget');
+  assert.equal(S8.compactTrigger(120_000, undefined), S8.FOLD_AT_MOST, 'never later than FOLD_AT_MOST, for speed');
   assert.equal(S8.compactTrigger(100_000, '3000'), 3000, 'JARVIS_COMPACT_AT overrides');
   const req = (i, n = 3600) => [
     { role: 'user', content: `[Sat 7 Nov] q${i} ` + 'y'.repeat(n) },

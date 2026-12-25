@@ -199,3 +199,40 @@ export function parseSkill(text) {
   if ([name, description, steps].some((t) => t.includes(REDACTION_MARKER) || /\b(?:\d[ -]?){12,19}\b/.test(t))) return null;
   return { name, description, steps };
 }
+
+// ---------- the lesson pass ----------
+// After a request that went wrong (their next message says so, or several tools failed): one short rule for next
+// time, kept as a "Lesson:" fact so pickFacts brings it back when the same words come up.
+
+export const LESSON_PREFIX = 'Lesson: ';
+/** Enough failed tools in one request to look for a lesson even when nobody said it was wrong. */
+export const LESSON_ERRORS = 2;
+
+export const lessonPrompt = (name) => `You read one request between ${name} and their desktop companion that went wrong: ${name} said so, or tools failed along the way. You write the one lesson the companion should remember so it doesn't happen again. You never talk to ${name}; you only write JSON.
+Reply with one JSON object and nothing else: {"lesson": null} when there is no reusable lesson, or {"lesson": "When ..., ..."}.
+- One sentence, under 200 characters, starting "When". Say the situation, then what to do (or avoid) instead. Concrete: exact app, command, file type, site or wording.
+- Only what will help again (a habit of ${name}'s, a tool that fails a certain way, a better first step). Not a one-off typo, not blame, not an apology.
+- If a lesson already listed says the same, return null.
+- Never passwords, keys, tokens or codes, nor any personal detail beyond what the lesson needs.`;
+
+export function lessonInput({ turns, correction = '', lessons = [] }) {
+  const known = lessons.length ? `Lessons already kept:\n${lessons.map((l) => `- ${l}`).join('\n')}\n\n` : '';
+  const said = correction ? `What they said next: ${correction}\n\n` : '';
+  return `${known}The request, oldest first:\n${turns}\n\n${said}Write the JSON now.`;
+}
+
+/** The model's JSON → "Lesson: When …" or null. Redacted; nothing with a redaction marker or card-like number. */
+export function parseLesson(text) {
+  const raw = String(text ?? '').replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, '');
+  const a = raw.indexOf('{'), b = raw.lastIndexOf('}');
+  if (a < 0 || b < a) throw new Error('no JSON in the reply');
+  const l = JSON.parse(raw.slice(a, b + 1)).lesson;
+  if (typeof l !== 'string') return null;
+  const t = redact(l).replace(/\s+/g, ' ').trim().replace(/^lesson:\s*/i, '');
+  if (t.length < 15 || t.length > 230 || !/^when\b/i.test(t)) return null;
+  if (t.includes(REDACTION_MARKER) || /\b(?:\d[ -]?){12,19}\b/.test(t)) return null;
+  return LESSON_PREFIX + t;
+}
+
+/** Whether a finished request should get a lesson pass. corrected: their next message says it was wrong. */
+export const wantsLesson = ({ corrected = false, errors = 0, aborted = false, system = false } = {}) => !system && !aborted && (corrected || errors >= LESSON_ERRORS);

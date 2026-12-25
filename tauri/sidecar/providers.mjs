@@ -18,6 +18,9 @@ export function openAuth(file) {
  *  models are still offered (see canRun in sidekick.mjs) and screenshots are skipped in favour of read_window. */
 export const seesImages = (provider, id) => !!getModelsForProvider(provider).find((m) => m.id === id)?.supportsImages;
 
+/** Local models report vision themselves; cloud models use the catalog. */
+export const modelSees = (provider, id, local) => (provider === 'local' ? !!local?.supportsImages : seesImages(provider, id));
+
 /** The first of `prefer` that can run, else the first runnable model. prefer starts with the one last picked on the
  * provider, so signing out and back in (or a model that's briefly unavailable) doesn't drop it for the fast one (#94). */
 export const fallbackModel = (prefer, canRun, runnable) => prefer.find((id) => id && canRun(id)) ?? runnable[0]?.id;
@@ -28,6 +31,7 @@ export const accountKeys = (provider) => [...new Set([...providerStorageKeys(pro
 // Checked by hand: each opens the provider's own key page (or its console, where keys are made).
 export const KEY_LINKS = {
   anthropic: 'https://platform.claude.com/settings/keys', openai: 'https://platform.openai.com/api-keys',
+  gemini: 'https://aistudio.google.com/apikey',
   xai: 'https://console.x.ai/', 'kimi-code': 'https://www.kimi.com/code/console', moonshot: 'https://platform.kimi.ai/console/api-keys',
   glm: 'https://z.ai/manage-apikey/apikey-list', minimax: 'https://platform.minimax.io/console/keys', xiaomi: 'https://platform.xiaomimimo.com/',
   'xiaomi-credits': 'https://platform.xiaomimimo.com/', deepseek: 'https://platform.deepseek.com/api_keys', sakana: 'https://console.sakana.ai/',
@@ -49,7 +53,6 @@ export const keyKinds = (meta) => (meta.apiKeyVariants?.length > 1
   : [[meta.value, KEY_NAMES[meta.value] ?? meta.apiKeyLabel ?? meta.label, meta.methodDetails?.apikey?.billing ?? '']]);
 
 /** One card per kind of API key; `on(id)`: a key of that kind is saved. `id` is what apiKeyLogin takes. */
-// Gemini is not offered: Jarvis chats with DeepSeek and speaks with Fish Audio (or VoiceStudio).
 export const keyCards = (authProviders, on) =>
-  authProviders.filter((p) => p.methods?.includes('apikey') && p.value !== 'gemini')
+  authProviders.filter((p) => p.methods?.includes('apikey'))
     .flatMap((p) => keyKinds(p).map(([id, name, billing]) => ({ id, name, billing, connected: !!on(id), link: KEY_LINKS[id] ?? null })));

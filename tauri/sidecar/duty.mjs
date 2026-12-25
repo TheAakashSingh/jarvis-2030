@@ -93,5 +93,10 @@ export function dutyRunText(cand, { userName = 'the user', at = new Date() } = {
     + `Report briefly when done or stuck. Approved brief:\n${cand.brief})`;
 }
 
+/** How long a task rests after it ran, so the next tick picks something else instead of the same goal every few
+ *  minutes (each run is a full model turn). */
+export const DUTY_COOLDOWN_MS = { goal: 24 * 3600_000, commitment: 4 * 3600_000, meeting: 3 * 3600_000 };
+export const dutyCooldown = (cand) => DUTY_COOLDOWN_MS[cand?.kind] ?? 6 * 3600_000;
+
 /** Pattern id used for trust of "this kind of Duty work". */
 export const dutyKindPattern = (cand) => `duty:${cand?.kind || 'task'}`;

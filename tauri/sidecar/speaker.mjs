@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_VOICE, FISH_MODELS, FREE_MODEL, FishVoice, RATE, fishAccount } from './fish.mjs';
 import { ELEVEN_DEFAULT_VOICE, ELEVEN_MODELS, ELEVEN_RATE, ElevenVoice, elevenAccount } from './elevenlabs.mjs';
 import { StudioVoice, studioStatus } from './voicestudio.mjs';
+import { KOKORO_DEFAULT_VOICE, KOKORO_RATE, KokoroVoice, kokoroAccount } from './kokoro.mjs';
 import { cueFeel } from './speech.mjs';
 
 // The services that can speak. models: priciest first, the pick and the ones after it are tried in turn; pick:
@@ -27,6 +28,8 @@ import { cueFeel } from './speech.mjs';
 export const PROVIDERS = {
   fish: { id: 'fish', name: 'Fish Audio', Voice: FishVoice, account: fishAccount, models: FISH_MODELS, freeModel: FREE_MODEL, rate: RATE, defaultVoice: DEFAULT_VOICE },
   elevenlabs: { id: 'elevenlabs', name: 'ElevenLabs', Voice: ElevenVoice, account: elevenAccount, models: ELEVEN_MODELS, rate: ELEVEN_RATE, defaultVoice: ELEVEN_DEFAULT_VOICE },
+  // Free, on this computer (kokoro.mjs): no account, so its "key" is just a marker that it's in use.
+  kokoro: { id: 'kokoro', name: 'Kokoro', Voice: KokoroVoice, account: kokoroAccount, models: ['kokoro-82m'], rate: KOKORO_RATE, defaultVoice: KOKORO_DEFAULT_VOICE },
 };
 
 // Silence trimmed from both ends (a little kept), so a beat starts the moment it plays.
@@ -74,7 +77,7 @@ export function bundledBeats(dir = path.join(path.dirname(fileURLToPath(import.m
 }
 
 // What the overlay says when a reply's voice fails (onProblem's argument): the service's own reason when there is one.
-export const voiceWhy = (message) => String(message ?? '').replace(/^(Fish Audio|ElevenLabs|VoiceStudio):\s*/, '').replace(/[.\s]+$/, '');
+export const voiceWhy = (message) => String(message ?? '').replace(/^(Fish Audio|ElevenLabs|VoiceStudio|Kokoro):\s*/, '').replace(/[.\s]+$/, '');
 export function voiceProblemText(what, name) {
   if (what === 'key') return `My ${name} key isn't working, so replies are text for now.`;
   const why = typeof what === 'string' ? voiceWhy(what) : '';

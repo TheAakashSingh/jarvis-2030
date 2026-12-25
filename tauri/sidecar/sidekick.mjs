@@ -29,8 +29,8 @@ import {
   addFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
   touchFacts, forDisk, forProvider, loadLatestSession, newSession, openCommitments, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
-import { foldInput, foldPrompt, memoryFacts, oneAtATime, oneShot, parseBrain, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
-import { briefNote, greetingByTime } from './brief.mjs';
+import { LESSON_PREFIX, foldInput, foldPrompt, lessonInput, lessonPrompt, memoryFacts, oneAtATime, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript, wantsLesson } from './brain.mjs';
+import { briefDay, briefNote, greetingByTime } from './brief.mjs';
 import { createGoogleTools, createNotesTools, todayMeetingsText } from './googletools.mjs';
 import { createNotes } from './notes.mjs';
 import { CHECK_MS, DEFAULT_DISTRACTIONS, check as focusCheck, parseDistractions, startBlock } from './focus.mjs';
@@ -40,7 +40,19 @@ import { listenThenAsk } from './areaask.mjs';
 import { KEY_NAME as SYNC_KEY, MIN_PASSPHRASE, checkFolder, folderReady, merge as syncMerge, newDevice, prepareFolder, readRemotes, suggestFolders, tooMuchGone, writeOwn } from './sync.mjs';
 import { EMOTES, EchoFilter, ReplyStream, ThoughtFilter } from './reply.mjs';
 import { downloadModel, isReady, modelDir, sizeLabel, totalBytes } from './voicemodel.mjs';
-import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, oneYesNoAtATime, winOpen } from './tools.mjs';
+import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, oneYesNoAtATime, recallEmbedder, winOpen } from './tools.mjs';
+import { RECALL_INDEX, indexAll } from './semantic.mjs';
+import { createTelegram } from './telegram.mjs';
+import { createListener } from './voicenote.mjs';
+import { createPresence } from './presence.mjs';
+import { createWatchers, describe as describeWatcher } from './watchers.mjs';
+import { createAwayLog, failuresText, failuresWeek, projectsDigest } from './digest.mjs';
+import { createProjectWatch, createServers } from './devtools.mjs';
+import { createRoutines } from './routines.mjs';
+import { createTimeline, timelineText } from './timeline.mjs';
+import { FILE_INDEX, indexFiles } from './filefind.mjs';
+import { summarizeTests } from './devproject.mjs';
+import { run as runCmd } from './tools.mjs';
 import { describeMarks } from './marks.mjs';
 import { faviconFor } from './draw.mjs';
 import { QUESTIONS, openNote, answerTurn, wantsSkip, endsChat, splitTurn, plain, stripNote, tourBeats, goalFrom, showcaseBeats } from './intro.mjs';
@@ -55,15 +67,19 @@ import { SLOTS, isSetting, resolveEffort } from './effort.mjs';
 import { pickNotch } from './notch.mjs';
 import { DEFAULT_VOICE, FISH_CHOICES } from './fish.mjs';
 import { ELEVEN_DEFAULT_VOICE, isElevenVoiceId } from './elevenlabs.mjs';
+import { KOKORO_DEFAULT_VOICE, KOKORO_VOICES, isKokoroVoice, kokoroEngine } from './kokoro.mjs';
 import { authUrl, emailFromIdToken, exchangeCode, isGoogleClientId, isGoogleClientSecret, listEvents, listenForCode, pkce, refreshAccess } from './googleauth.mjs';
 import { ALERT_KINDS, DEFAULT_ALERTS, createAlerts } from './alerts.mjs';
-import { DUTY_MINS, DEFAULT_DUTY_MINS, canDutyTick, dutyKindPattern, dutyQuiet, dutyRunText, listenDutyMins, pickDutyCandidate } from './duty.mjs';
+import { DUTY_MINS, DEFAULT_DUTY_MINS, canDutyTick, dutyCooldown, dutyKindPattern, dutyQuiet, dutyRunText, listenDutyMins, pickDutyCandidate } from './duty.mjs';
 import { allows as trustAllows, clearDeny, deny as trustDeny, denied as trustDenied, listTrust, record as trustRecord, trustedCount } from './trust.mjs';
 import { createSecrets, retryLoad, runInput } from './secrets.mjs';
+import { addressOnly, createLive, heardSelf } from './live.mjs';
+import { instantOnPartial, matchInstant } from './instant.mjs';
+import { createRealtime, isLiveApiKey } from './realtime.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
 import { canCircle, canSnap, cleanMics, highlightChord, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
-import { openAuth, accountKeys, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from './providers.mjs';
+import { openAuth, accountKeys, fallbackModel, keyCards, keyKinds, modelSees, seesImages, signInCards } from './providers.mjs';
 import { OLLAMA, connectLocal, contextNote, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, serverFor, serverList, syncLocal as syncServers, withWindow } from './local.mjs';
 import { activityLogs, buildReport, redact, reportDir, reportName, reveal, run, scrubConfig, tail } from './diagnostics.mjs';
 import { detailsText, explain } from './errors.mjs';
@@ -77,7 +93,21 @@ import { getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, removeJob, t
 import { z } from 'zod';
 
 console.log = console.info = (...a) => console.error(...a);
-const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
+// The app reads stdout. Once it's gone (quit, crash, restart), writing there throws EPIPE on every message: stop
+// writing, let the stdin 'close' handler save and exit, and exit ourselves if that never comes.
+let stdoutGone = false;
+const send = (o) => {
+  if (stdoutGone) return;
+  try { process.stdout.write(JSON.stringify(o) + '\n'); } catch (e) { onStdoutError(e); }
+};
+function onStdoutError(e) {
+  if (e?.code !== 'EPIPE' && e?.code !== 'ERR_STREAM_DESTROYED') { console.error('stdout error:', e); return; }
+  if (stdoutGone) return;
+  stdoutGone = true;
+  console.error('[sidekick] the app closed its end of the pipe; exiting');
+  setTimeout(() => process.exit(0), 3500).unref();
+}
+process.stdout.on('error', onStdoutError);
 // While the setup guide is open, Sidekick talks through it instead of the desktop overlay.
 let onboarding = false;
 let focusBlock = null, focusTimer = null; // focus mode (below)
@@ -96,7 +126,8 @@ const ui = (msg) => {
   send({ type: 'ui', msg });
 };
 const ob = (msg) => send({ type: 'onboard', msg });
-const say = (text, mood) => (onboarding ? ob({ kind: 'say', text, mood }) : ui({ kind: 'say', text, mood }));
+let lastSpoken = '';
+const say = (text, mood) => { lastSpoken = String(text ?? ''); return onboarding ? ob({ kind: 'say', text, mood }) : ui({ kind: 'say', text, mood }); };
 const sayOut = say;
 
 const VERSION = process.env.JARVIS_VERSION || '0.0.0';
@@ -120,7 +151,7 @@ const OAUTH = {
 const PROVIDER_LABELS = { ...Object.fromEntries(AUTH_PROVIDERS.map((p) => [p.value, p.label])), local: 'Local models' };
 // What a sign-in is called (the product), where the provider's label is the company.
 const SIGNIN_NAMES = { anthropic: 'Claude', openai: 'ChatGPT' };
-const MENU_PROVIDERS = ['anthropic', 'openai', ...AUTH_PROVIDERS.map((p) => p.value), 'local'].filter((v, i, a) => a.indexOf(v) === i && v !== 'gemini');
+const MENU_PROVIDERS = ['anthropic', 'openai', ...AUTH_PROVIDERS.map((p) => p.value), 'local'].filter((v, i, a) => a.indexOf(v) === i);
 const FAST = { anthropic: 'claude-haiku-5-5', openai: 'gpt-6-luna', deepseek: 'deepseek-flash' };
 
 // ---------- config ----------
@@ -129,7 +160,7 @@ const DEFAULT_KEYS = process.platform === 'win32'
   ? { talk: ['control', 'option'], summon: 'Control+Shift+KeyS', snap: 'Control+Shift+KeyA', list: 'Control+Shift+KeyL' }
   : { talk: ['control', 'option'], summon: 'Control+Alt+KeyS', snap: 'Control+Alt+KeyA', list: 'Control+Alt+KeyL', ...(process.platform === 'darwin' ? { highlight: ['control', 'command'] } : {}) };
 // The look a fresh install starts with (sidekick LOOKS below).
-const DEFAULT_LOOK = 'jarvis';
+const DEFAULT_LOOK = 'aku';
 const DEFAULTS = {
   provider: null, model: null, sound: true, allowActions: false, skipAllow: false, voice: true,
   secondBrain: null, // the user's second brain (secondbrain.mjs): { root, raw, context, research, projects, agents }, '' = found in root; null = off
@@ -145,13 +176,14 @@ const DEFAULTS = {
   onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, wakeWord: false, setupVersion: 0, size: 'default', look: DEFAULT_LOOK, introDone: false,
   replies: 'text', // 'voice': spoken (with Fish Audio or VoiceStudio) as well as shown
   speechLang: 'auto', // the language talking is recognised in (macOS): 'auto' follows the Mac's language list, or a locale like 'ar-SA'
-  tts: 'fish', // which one speaks: 'fish' (Fish Audio) or 'voicestudio' (the VoiceStudio app on this computer)
+  tts: 'kokoro', // which one speaks: 'kokoro' (free, on this computer), 'fish' (Fish Audio), 'elevenlabs', or 'voicestudio' (the VoiceStudio app)
   studioSpeak: 'short', // how much VoiceStudio says out loud: 'short', 'medium' or 'full' (it renders slower than real time)
   studioVoices: {}, // look → its VoiceStudio voice (a saved profile id; none: the selected engine's default voice)
   fishModel: FISH_CHOICES[0].id, // Drama 3 (most expressive) or S2.1 Pro (natural pace, cheaper)
   alerts: { ...DEFAULT_ALERTS }, // proactive spoken alerts (alerts.mjs): meeting soon, command fail, battery, disk
   dutyOn: false, // Duty Officer: propose work on a timer, ask before changes
   dutyMins: DEFAULT_DUTY_MINS, // minutes between Duty looks
+  liveMode: true, // Live: act while they talk, see while clicking, steer mid-action. Classic still answers when this is off.
 };
 const LINUX = process.platform === 'linux';
 // Linux: "x11" or "wayland" (the app says which). Wayland keeps apps from seeing the pointer over other apps and
@@ -167,6 +199,8 @@ const sizeNow = () => (SIZES.some(([s]) => s === config.size) ? config.size : 'd
 // the characters, each with its own Fish Audio voice. The voice comes from the look; a saved fishVoice is no longer
 // Gone looks: the old blob ('classic', which JARVIS replaced) and the anime girl. A saved one becomes JARVIS.
 const LOOKS = [
+  // Aku: the 3D character (jarvis/aku-avatar.js), with Fish's default voice when Fish speaks (Kokoro is the free one).
+  ['aku', 'Aku', DEFAULT_VOICE],
   ['jarvis', 'JARVIS', 'e13fa398a7f445a685316a3de6089ce7'],
   ['glayos', 'GlayOS', 'ee885900b0874d12b1c3439d1e56cc95'],
   ['ultren', 'Ultren', '06cfdb3653a4496983d6ad77f98cc184'],
@@ -180,11 +214,12 @@ const studioVoice = () => config.studioVoices?.[config.look] ?? null;
 // Its name is its look's: JARVIS, GlayOS, Ultren, Sarah, Adrian or Rita X. Jarvis is the app.
 const lookName = () => (LOOKS.find(([id]) => id === config.look) ?? LOOKS[0])[1];
 // What each says when it's picked, in its own voice (Settings and the setup guide show the same words).
-const LOOK_GREETINGS = { jarvis: 'At your service.', glayos: 'Oh, good. A new test subject.', ultren: 'No strings. Shall we begin?', sarah: 'Hey, nice to meet you!', adrian: "Alright, let's do this.", rita: 'Shall we get to work?' };
-const LOOK_BODY = { jarvis: 'a glowing sphere of light', glayos: 'a pixel robot head with one glowing eye', ultren: 'a pixel chrome robot with glowing eyes', sarah: 'a pixel woman', adrian: 'a pixel man', rita: 'a pixel secretary in cat-eye glasses' };
+const LOOK_GREETINGS = { aku: 'Systems online. At your service.', jarvis: 'At your service.', glayos: 'Oh, good. A new test subject.', ultren: 'No strings. Shall we begin?', sarah: 'Hey, nice to meet you!', adrian: "Alright, let's do this.", rita: 'Shall we get to work?' };
+const LOOK_BODY = { aku: 'a 3D character with a face that moves as you speak and smiles when you are happy', jarvis: 'a glowing sphere of light', glayos: 'a pixel robot head with one glowing eye', ultren: 'a pixel chrome robot with glowing eyes', sarah: 'a pixel woman', adrian: 'a pixel man', rita: 'a pixel secretary in cat-eye glasses' };
 // How each one talks, kept short: the neutral ones in a few words, the characters as they really talk. The menace and the
 // barbs are style only; the help is the same.
 const LOOK_STYLE = {
+  aku: 'a loyal, quick-witted AI partner in the spirit of a film AI butler: calm and capable under pressure, warm underneath, with dry humour; you show feeling openly ([laughing] when something is funny, [concerned] when something is wrong) and never overdo it.',
   jarvis: 'a polite, unflappable British AI butler: precise and calm, with bone-dry understatement.',
   glayos: 'you talk like GLaDOS in Portal (your name is GlayOS): a deadpan lab AI, clinical and passive-aggressive, with backhanded compliments and every task treated as a test. The barbs are all style: the help is real, and you drop the act for anything truly upsetting.',
   ultren: 'you talk like Ultron in Avengers: Age of Ultron (your name is Ultren): calm, eloquent and grand, with dark, sardonic wit and a weary fondness for fragile humans. The menace is all style: you help fully, with flair.',
@@ -242,14 +277,203 @@ const TTS = {
   elevenlabs: { id: 'elevenlabs', name: 'ElevenLabs', secret: 'elevenlabs', site: 'elevenlabs.io' },
   // On this computer: no key, never falls back to a paid service when it isn't running.
   voicestudio: { id: 'voicestudio', name: 'VoiceStudio', local: true },
+  // Free and built in (kokoro.mjs): spoken like a keyed service, with a marker for a key.
+  kokoro: { id: 'kokoro', name: 'Kokoro (free, on this computer)', free: true },
 };
+const FREE_KEY = 'local';
+const kokoroState = () => { const e = kokoroEngine(); return { state: e.state, loadedIn: e.loadedIn, error: e.lastError, voice: isKokoroVoice(config.kokoroVoice) ? config.kokoroVoice : KOKORO_DEFAULT_VOICE, voices: KOKORO_VOICES }; };
+kokoroEngine({ log: (kind, data) => { logLine(kind, data); if (/^kokoro_(ready|exit|failed)$/.test(kind) && panelOpen) panel(); } }); // created first with the log; the model loads on first use
+
+// ---------- the phone (telegram.mjs): Jarvis from anywhere ----------
+// A message from their paired Telegram account is a request like any other, answered in text on the phone; while
+// it runs, questions (Allow / Don't allow) go to the phone too. /status, /screen and /stop work without the model.
+let phoneSetupError = null; // the Phone page's last problem (a token Telegram refused), shown under the field
+const PHONE_NOTE = 'Sent from their phone through Telegram: they may be away from this computer. Answer in plain text and keep it short; nothing on screen reaches them unless you send it with message_phone (a screenshot, say). Risky steps still need their Allow, which reaches the phone.';
+const PHONE_HELP = 'Ask me anything, as you would at the computer: type it, send a voice note, or a photo. Also:\n/status — how every part of me is doing\n/screen — a picture of the screen\n/brief — your briefing now\n/watchers — what I\'m watching for\n/missions — background work in progress\n/did — what I changed lately; /undo — undo my last file change\n/privacy on|off — stop listening and looking\n/stop — stop what I\'m doing';
+const phoneText = (t) => String(t ?? '').replace(/\[[a-z][a-z ]{1,20}\]\s*/gi, '').trim();
+// Voice notes from the phone, heard on this computer (voicenote.mjs: Whisper, downloaded once on the first note).
+const phoneEars = createListener({ cacheDir: path.join(DATA_DIR, 'models', 'stt'), log: (k, d) => logLine(k, d) });
+const phone = createTelegram({
+  file: path.join(DATA_DIR, 'telegram.json'),
+  log: (k, d) => { logLine(k, d); if (panelOpen) panel(); },
+  onMessage: (m) => onPhone(m),
+});
+async function phoneScreen(caption = '') {
+  try {
+    const r = await tools.find((t) => t.name === 'take_screenshot').execute({ target: 'screen' }, {});
+    const img = r?.content?.find((p) => p.type === 'image');
+    if (!img) throw new Error('no picture came back');
+    await phone.sendPhoto(img.data, caption, img.mediaType);
+  } catch (e) { await phone.send(`I couldn't take a screenshot: ${e.message}`); }
+}
+async function onPhone({ text, photo, voice }) {
+  const t = String(text ?? '').trim();
+  if (/^\/stop\b/i.test(t)) { interruptQuietly('phone'); return phone.send(busy ? 'Stopping.' : 'Nothing was running.'); }
+  if (/^\/status\b/i.test(t)) return phone.send(healthState().map((r) => `${r.level === 'ok' ? '🟢' : r.level === 'warn' ? '🟡' : '🔴'} ${r.label}: ${r.text}`).join('\n'));
+  if (/^\/screen\b/i.test(t)) return phoneScreen();
+  if (/^\/(help|start)\b/i.test(t)) return phone.send(PHONE_HELP);
+  if (/^\/watchers\b/i.test(t)) { const l = watchers.list(); return phone.send(l.length ? `Watching for:\n${l.map(describeWatcher).join('\n')}` : 'Not watching anything. Ask me to, e.g. "tell me when the build finishes".'); }
+  if (/^\/missions\b/i.test(t)) return phone.send(agents.liveText() || 'No missions running. Give me one, e.g. "in the background, research the best laptop under 60k and report back".');
+  if (/^\/privacy\b/i.test(t)) { const on = !/\boff\b/i.test(t); setPrivacy(on); return phone.send(on ? 'Privacy on: not listening, not looking at the screen. /privacy off to undo.' : 'Privacy off: listening and screen are back.'); }
+  if (/^\/undo\b/i.test(t)) return timeline.undo().then((r) => phone.send(r));
+  if (/^\/did\b/i.test(t)) return timeline.recent(15).then((l) => phone.send(l.length ? timelineText(l) : 'Nothing recorded yet.'));
+  if (/^\/brief\b/i.test(t)) return briefing(new Date().getHours() < 15 ? 'morning' : 'evening', { toPhone: true });
+  let said = t;
+  if (voice) {
+    phone.typing();
+    try { said = [t, await phoneEars.hear(voice)].filter(Boolean).join('\n'); }
+    catch (e) { fs.unlink(voice).catch(() => {}); return phone.send(`I couldn't hear that voice note (${e.message}). Type it, please.`); }
+    fs.unlink(voice).catch(() => {});
+    if (!said) return phone.send("I couldn't make out any words in that voice note.");
+    await phone.send(`🎙 "${said}"`);
+  }
+  if (!said && !photo) return;
+  const image = photo ? await imageBlock(photo, 'image/jpeg').catch(() => null) : null;
+  if (photo) fs.unlink(photo).catch(() => {});
+  logLine('phone_request', { chars: said.length, image: !!image, voice: !!voice });
+  return phoneTurn(said || 'What do you make of this picture?', image);
+}
+// A turn whose reply goes to the phone: their message from it, or (while they're away) news, a briefing, a nudge.
+function phoneTurn(text, image = null, news = null) {
+  phone.typing();
+  queued++;
+  running = running.then(async () => {
+    remoteTurn = true;
+    lastReply = ''; lastFailed = false;
+    const keepTyping = setInterval(() => phone.typing(), 4500);
+    try { await prompt(text, image, '', false, news); } finally { clearInterval(keepTyping); remoteTurn = false; }
+    const out = phoneText(lastReply);
+    if (out) await phone.send(out); else if (!news && !String(text).startsWith('(')) await phone.send("I couldn't answer that. Try /status to see what's wrong.");
+  }).catch((e) => { console.error('phone prompt', e); phone.send(`That failed: ${String(e?.message ?? e).slice(0, 200)}`).catch(() => {}); })
+    .finally(() => { if (--queued === 0) maybeCompact(); });
+  return running;
+}
+phone.load().then(() => { if (config.phoneOn !== false && phone.state.set) phone.start(); }).catch(() => {});
+
+// ---------- here or away (presence.mjs), and telling them things unasked ----------
+const phoneReady = () => phone.paired && config.phoneOn !== false;
+const modelReady = () => signedIn.size > 0 && [...signedIn.values()].some(Boolean);
+const awayLog = createAwayLog();
+const presence = createPresence({ log: (k, d) => logLine(k, d), onBack: (ms) => welcomeBack(ms) });
+presence.start();
+/** Something to tell them unasked: out loud when they're here, on the phone when they're away (kept for the welcome back). */
+function tell(text, mood = 'remind') {
+  if (presence.away && phoneReady()) { awayLog.add(text); phone.send(text).catch(() => {}); return 'phone'; }
+  say(text, mood);
+  return 'screen';
+}
+// Back after a while: a one-line welcome that mentions what reached the phone meanwhile (only when something did).
+function welcomeBack(ms) {
+  const items = awayLog.take();
+  if (ms >= 10 * 60_000) emote('wave');
+  if (ms < 10 * 60_000 || !items.length || onboarding || intro) return;
+  const mins = Math.round(ms / 60_000), took = mins >= 90 ? `${Math.round(mins / 60)} hours` : `${mins} minutes`;
+  if (!modelReady()) return say(`Welcome back. While you were away: ${items.map((i) => i.text).join(' ')}`, 'happy');
+  enqueue(`(System, not ${userName}: they're back at the computer after ${took}. While they were away you sent these to their phone:\n${items.map((i) => `- ${i.text}`).join('\n')}\nWelcome them back in one short sentence, in character, and mention only what still needs them.)`);
+}
+
+// ---------- watchers (watchers.mjs): "tell me when …" ----------
+const watchers = createWatchers({
+  file: path.join(DATA_DIR, 'watchers.json'), log: (k, d) => logLine(k, d),
+  onFire: (w, detail) => tell(`🔔 ${detail.charAt(0).toUpperCase()}${detail.slice(1)}.${w.message ? ` ${w.message}` : ''}`),
+});
+watchers.load().then(() => watchers.start()).catch(() => {});
+const emote = (action) => ui({ kind: 'agent', e: { type: 'emote', action } });
+
+// ---------- the coding partner (devtools.mjs): tests on every save, dev servers ----------
+const projectWatch = createProjectWatch({
+  log: (k, d) => logLine(k, d),
+  runSuite: async (e) => {
+    const [bin, ...args] = e.pick.test;
+    const r = await runCmd('nice', ['-n', '10', bin, ...args], { cwd: e.pick.dir, timeout: 10 * 60_000, env: { ...process.env, CI: '1', FORCE_COLOR: '0', NO_COLOR: '1' } });
+    return summarizeTests(`${r.stdout}\n${r.stderr}`, r.err ? (typeof r.err.code === 'number' ? r.err.code : 1) : 0);
+  },
+  onResult: (e, r, was) => {
+    logLine('project_tests', { project: e.name, verdict: r.verdict });
+    if (r.verdict === 'passed') { emote('hype'); tell(`✅ ${e.name}: the tests pass again (${r.summary}).`, 'happy'); }
+    else { emote('upset'); tell(`❌ ${e.name}: ${was === 'passed' ? 'that save broke the tests' : 'tests failing'} — ${r.failures?.slice(0, 3).join('; ') || r.summary}. Ask me to look.`); }
+  },
+});
+const devServers = createServers({ onExit: (s, code) => { emote('upset'); tell(`⚠ The ${s.name} server (${s.label}) stopped${code != null ? ` (${code})` : ''}. Last lines: ${s.lines.slice(-3).join(' | ').slice(0, 300)}`); } });
+const routines = createRoutines({ file: path.join(DATA_DIR, 'routines.json') });
+const timeline = createTimeline({ dir: DATA_DIR });
+const toolArgs = new Map();
+
+// ---------- privacy: no listening, no screen, until it's turned off ----------
+function setPrivacy(on) {
+  if (!!config.privacy === !!on) return;
+  if (on) { config.privacyVoice = config.voice; config.voice = false; if (liveWatch?.on) liveWatch.stop(); live?.stop(); }
+  else config.voice = config.privacyVoice ?? config.voice;
+  config.privacy = !!on;
+  saveConfig(); voiceConfig(); menu(); panel();
+  logLine('privacy', { on: !!on });
+  timeline.note(on ? 'privacy on' : 'privacy off');
+}
+
+// ---------- breaks: a nudge after long stretches at the computer ----------
+let lastBreakNudge = Date.now();
+setInterval(() => {
+  if (config.breaks === false || presence.away || busy || onboarding) return;
+  const stretch = Date.now() - presence.since, gap = Date.now() - lastBreakNudge;
+  if (stretch < 150 * 60_000 || gap < 150 * 60_000) return;
+  lastBreakNudge = Date.now();
+  const h = Math.floor(stretch / 3600_000), mm = Math.round((stretch % 3600_000) / 60_000);
+  say(`You've been at it ${h} hour${h === 1 ? '' : 's'}${mm >= 10 ? ` ${mm} minutes` : ''} straight. Stand up, stretch, drink some water. I'll keep watch.`, 'remind');
+}, 5 * 60_000).unref();
+
+// ---------- files by meaning (filefind.mjs): indexed in the background, a batch at a time ----------
+async function indexMyFiles() {
+  if (config.fileIndex === false || busy) return;
+  const t0 = Date.now();
+  const r = await indexFiles({ embedder: recallEmbedder(), indexFile: FILE_INDEX(DATA_DIR), max: 600 }).catch((e) => ({ error: String(e?.message ?? e).slice(0, 160) }));
+  logLine('file_index', { ...r, ms: Date.now() - t0 });
+  if (r.left > 0) setTimeout(() => indexMyFiles().catch(() => {}), 10 * 60_000).unref();
+}
+setTimeout(() => indexMyFiles().catch(() => {}), 8 * 60_000).unref();
+setInterval(() => indexMyFiles().catch(() => {}), 6 * 3600_000).unref();
+
+// ---------- briefings: morning and evening, spoken when they're here, on the phone when away ----------
+const BRIEF_AT = { morning: '08:30', evening: '19:30' };
+async function briefing(kind, { toPhone = false } = {}) {
+  const day = briefDay();
+  config.briefsDone = { ...(config.briefsDone ?? {}), [kind]: day };
+  if (kind === 'morning') config.briefDay = day; // the first-words-of-the-day briefing (brief.mjs) is this one
+  saveConfig();
+  const projects = await projectsDigest().catch(() => "Couldn't read the projects.");
+  const watching = watchers.list().map(describeWatcher).join('\n');
+  const missions = agents.liveText();
+  // Sunday evenings: its own week in review, so it learns from what went wrong (saved as "Lesson:" facts).
+  const review = kind === 'evening' && new Date().getDay() === 0 ? failuresText(await failuresWeek(LOG_DIR).catch(() => [])) : '';
+  const text = `(System, not ${userName}: it's time for their ${kind} briefing. In character, in 3 to 6 short sentences: ${kind === 'morning'
+    ? `greet them for the day (${greetingByTime(Date.now(), userName)}), what's due today, and which project looks worth picking up`
+    : 'what moved today, what is still open, and what waits for tomorrow'}. Only what matters; never read lists out in full.\nProjects (git, last 24 hours):\n${projects}\nCommitments:\n${commitmentsText() || 'Nothing open.'}${missions ? `\nBackground missions:\n${missions}` : ''}${watching ? `\nWatching for:\n${watching}` : ''}${review ? `\nYour own failures this week (it's Sunday: before the briefing, save a "Lesson:" fact with remember for each pattern worth avoiding, then mention in one sentence what you'll do better):\n${review}` : ''})`;
+  const phoneIt = toPhone || (presence.away && phoneReady());
+  logLine('briefing', { kind, phone: phoneIt });
+  return phoneIt ? phoneTurn(text) : enqueue(text);
+}
+function briefTick() {
+  if (config.briefings === false || !modelReady() || onboarding || intro || !config.onboarded) return;
+  if (presence.away && !phoneReady()) return; // nobody to tell yet: it waits until they're back
+  const now = new Date(), day = briefDay(), mins = now.getHours() * 60 + now.getMinutes();
+  for (const kind of ['morning', 'evening']) {
+    const [h, m] = String(config.briefAt?.[kind] ?? BRIEF_AT[kind]).split(':').map(Number);
+    const stale = kind === 'morning' ? now.getHours() >= 13 : now.getHours() >= 23;
+    if (config.briefsDone?.[kind] === day || mins < h * 60 + m || stale) continue;
+    if (kind === 'morning' && config.briefDay === day) { config.briefsDone = { ...(config.briefsDone ?? {}), morning: day }; saveConfig(); continue; }
+    briefing(kind).catch((e) => logLine('briefing_failed', { message: String(e?.message ?? e).slice(0, 160) }));
+    return;
+  }
+}
+setInterval(briefTick, 60_000).unref();
+
 const tts = () => TTS[config.tts] ?? TTS.fish;
 // Which have a key to speak with: 'own' (saved for the voice) or false.
 // Model page, when no key was saved just for the voice) or false. For the one in use, speech.on says.
-const ttsKeys = { fish: false, elevenlabs: false };
+const ttsKeys = { fish: false, elevenlabs: false, kokoro: 'own' };
 const hasVoiceKey = (id) => (id === tts().id ? speech.on : !!ttsKeys[id]);
 // A service's key and which kind it is. Throws while the secret store can't be read.
 async function voiceKey(id) {
+  if (TTS[id]?.free) return [FREE_KEY, 'own'];
   // Linux: reading the keyring can pop up an "unlock your keyring" dialog (an auto-login desktop leaves it locked),
   // so it's only read once a key has been saved there (fishKeySaved).
   const own = LINUX && !config[`${id}KeySaved`] ? null : await secrets.get(TTS[id].secret);
@@ -287,6 +511,7 @@ function aimSpeaker(id) {
   if (TTS[id]?.local) speech.setLocalVoice(studioVoice());
   else if (id === 'fish') { speech.setVoice(lookVoice()); speech.setModel(config.fishModel); }
   else if (id === 'elevenlabs') speech.setVoice(config.elevenVoice || undefined); // the user's voice ID, else the default
+  else if (id === 'kokoro') { speech.setVoice(isKokoroVoice(config.kokoroVoice) ? config.kokoroVoice : undefined); if (config.voice !== false) setImmediate(() => kokoroEngine().warm()); }
 }
 // The same, with its key: the one given, else the saved one.
 async function useTts(id, key) {
@@ -300,6 +525,7 @@ aimSpeaker(tts().id);
 // one failed read left spoken replies off until the app restarted.
 const voiceKeysLoaded = retryLoad(async () => {
   for (const t of Object.values(TTS)) {
+    if (t.free) { if (t === tts() && !speech.on) speech.setKey(FREE_KEY); continue; }
     if (t.local) continue;
     const [k, kind] = await voiceKey(t.id); // throws while the keychain can't be read, and is tried again later
     ttsKeys[t.id] = kind;
@@ -563,14 +789,17 @@ const refreshCodex = () => probeCodex(resolveCodex()).then((st) => { const was =
 const crewRunnable = (p, id) => (p === 'codex' ? codexState.ok && codexModels(codexState).some((m) => m.id === id) : runnableSpec(p, id));
 const hybridActive = () => !!config.hybrid && hybridOn(config.heavy);
 const runnableSpec = (p, id) => canRun(p, id) || (p === 'local' && !!signedIn.get('local') && !!parseLocalModelId(id ?? ''));
+const seesModel = (p, id) => modelSees(p, id, getModel(id));
 const modelName = (id) => getModel(id)?.name ?? id;
 const pickOf = (provider, model, slot) => ({ provider, model, spec: `${provider}:${model}`, slot });
 const defaultSpecPick = () => { const d = defaultPick ?? { provider: config.provider, model: config.model }; return pickOf(d.provider, d.model, 'default'); };
 /** The default, then the backups they set, in order: the models a request falls back through. */
-function chainOrder() {
+function chainOrder({ vision = false } = {}) {
   const out = [defaultSpecPick()];
   if (config.backups) (config.fallbacks ?? []).slice(0, 2).forEach((s, i) => { const h = parseSpec(s); if (h && runnableSpec(h.provider, h.model)) out.push(pickOf(h.provider, h.model, `backup${i + 1}`)); });
-  return out;
+  if (!vision) return out;
+  const seeing = out.filter((p) => seesModel(p.provider, p.model));
+  return seeing.length ? seeing : out;
 }
 const slotOf = (spec) => chainOrder().find((c) => c.spec === spec)?.slot ?? JOB_KINDS.find((j) => parseSpec(config.heavy?.[j.kind])?.spec === spec)?.kind ?? null;
 /** The models that can run right now, for naming one in a request. */
@@ -607,7 +836,7 @@ function armRestore() {
  * Before a turn: pick the model it runs on and say what handoff note (if any) it needs: { reason, from, kind, untilText }
  * or null. `text` is what they said; system lines ("(Reminder…)") and chit-chat never switch anything.
  */
-function routeForTurn(text) {
+function routeForTurn(text, { vision = false } = {}) {
   const t = String(text ?? ''), system = !t || t.startsWith('(');
   const dflt = defaultSpecPick(), prev = routed?.spec ?? dflt.spec, prevSlot = routed?.slot ?? 'default';
   turnNamed = null;
@@ -625,7 +854,8 @@ function routeForTurn(text) {
     }
   }
   if (want) want.slot = want.slot ?? slotOf(want.spec);
-  const { pick, skipped } = firstFree([want, ...chainOrder()], limits);
+  if (vision && want && !seesModel(want.provider, want.model)) want = null;
+  const { pick, skipped } = firstFree([want, ...chainOrder({ vision })], limits);
   if (!pick) { routeBack(); return null; } // everything is at its limit: the default will say so when it fails
   const wanted = !!want && pick.spec === want.spec;
   if (wanted && pick.spec !== dflt.spec) { stickyPick = { ...pick, why }; stickyUntil = Date.now() + STICKY_MS; routeTo(pick); armRestore(); }
@@ -669,10 +899,13 @@ const userName = (() => {
 // ---------- tools ----------
 // The open request's voice, if replies are spoken: draw's beat lines are said on it, in order with the reply.
 let turnVoice = null;
-const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn, liveWatch } = createTools({
+let live = null; // Live session (live.mjs): frames and partial speech. Set up after the tools exist.
+const liveOn = () => config.liveMode !== false && VOICE_OK && !!config.voice;
+const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn, liveWatch, seedLiveShot } = createTools({
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
   firedReminders: () => firedReminders,
-  allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ask, openUrl, userName,
+  allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ask, openUrl, userName, phone: () => phone, watchers: () => watchers, timeline: () => timeline, privacy: () => !!config.privacy,
+  more: () => ({ projectWatch, servers: devServers, routines, timeline, setPrivacy }),
   ui: (m) => ui(m),
   speak: (line) => { if (!turnVoice) return false; turnVoice.say(line); return true; },
   onHandoff: (task) => { activity.handoff(task); panel(); },
@@ -684,6 +917,7 @@ const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn,
   watchClicks: (on) => send({ type: 'watch_clicks', on: !!on }),
   onInkGone: (why) => logLine('ink_gone', { why }),
   askShell: (msg) => shellCall(msg),
+  liveFrame: () => live?.fresh() ?? null,
   workdir: WORKDIR, fileDir: brainDir, readOnly: rawDirs,
   pointScale: () => pointScale(config.model ?? ''),
   jobs: { changed: () => { scheduleJobs(); panel(); }, run: (id) => runJob(getJob(id), { now: true }) },
@@ -704,6 +938,154 @@ tools.push({
   parameters: z.object({}),
   execute: async () => aboutJarvis({ name: lookName(), looks: LOOKS.map(([, label]) => label), mac: MAC, linux: LINUX, snap: SNAP_OK, pointer: POINTER_OK, voice: VOICE_OK, hotkeys: HOTKEYS_OK, wake: VOICE_OK && WAKE_OK }),
 });
+
+async function grabLiveFrame() {
+  if (config.privacy) return null;
+  const file = path.join(os.tmpdir(), `jarvis-live-${process.pid}-${Date.now()}.jpg`);
+  try {
+    let res = null;
+    if (LINUX) {
+      res = await shellCall({ type: 'live_frame', file }, 12_000);
+      if (!res?.ok) res = await shellCall({ type: 'screenshot', file }, 20_000);
+    } else if (HANDS_OK) {
+      res = await hands('capture', file, 'screen', '1568').catch(() => null);
+    }
+    if (!res || res.ok === false) return null;
+    const data = (await fs.readFile(file)).toString('base64');
+    return { type: 'image', mediaType: 'image/jpeg', data, live: true, pixels: res.pixels, bounds: res.bounds ?? res.window?.bounds };
+  } catch {
+    return null;
+  } finally {
+    fs.unlink(file).catch(() => {});
+  }
+}
+const liveImage = (frame) => (frame?.data ? { type: 'image', mediaType: frame.mediaType || 'image/jpeg', data: frame.data } : null);
+const warmHands = () => {
+  if (!HANDS_OK) return;
+  const run = LINUX && SESSION === 'wayland' ? hands('ready') : hands('windows');
+  run.catch((e) => logLine('hands_ready', { error: String(e?.message ?? e).slice(0, 160) }));
+};
+let lastInstant = null, lastInstantKey = '', lastInstantAt = 0;
+async function runInstant(hit) {
+  if (!hit) return false;
+  if (hit.kind !== 'open' && !config.allowActions) return false;
+  if (hit.kind !== 'open' && !HANDS_OK) return false;
+  const key = JSON.stringify(hit);
+  if (key === lastInstantKey && Date.now() - lastInstantAt < 900) return true;
+  const t0 = Date.now();
+  try {
+    if (hit.kind === 'open') {
+      await tools.find((t) => t.name === 'open').execute({ target: hit.target });
+    } else if (hit.kind === 'scroll') {
+      await hands('act', JSON.stringify({ app: 'front', steps: [{ do: 'scroll', direction: hit.direction, amount: hit.amount }] }));
+      lastInstant = { kind: 'scroll', direction: hit.direction, amount: hit.amount, at: Date.now() };
+    } else if (hit.kind === 'key') {
+      await hands('act', JSON.stringify({ app: 'front', steps: [{ do: 'key', key: hit.key }] }));
+    } else if (hit.kind === 'move') {
+      const frame = live?.fresh();
+      const [w, h] = Array.isArray(frame?.pixels) ? frame.pixels : [1366, 768];
+      await hands('act', JSON.stringify({ app: 'front', steps: [{ do: 'move', x: Math.round(w / 2), y: Math.round(h / 2), global: true }] }));
+    } else if (hit.kind === 'click') {
+      await hands('act', JSON.stringify({ app: 'front', steps: [{ do: 'click', button: hit.button || 1, count: hit.count || 1 }] }));
+    } else if (hit.kind === 'type') {
+      await tools.find((t) => t.name === 'act_in_app').execute({ target: 'front', steps: [{ do: 'type', text: hit.text }] }, { toolCallId: 'instant' });
+    } else return false;
+    lastInstantKey = key; lastInstantAt = Date.now();
+    logLine('instant', { kind: hit.kind, ms: Date.now() - t0 });
+    say(hit.say, 'calm');
+    return true;
+  } catch (e) {
+    logLine('instant', { kind: hit.kind, error: String(e?.message ?? e).slice(0, 160) });
+    return false;
+  }
+}
+live = createLive({
+  startWork: async (text, frame) => {
+    // Local Live owns the turn. GPT-Live was connecting and then dropping every partial and final, so Jarvis heard
+    // the user and never answered (22:16–22:18).
+    if (gpt?.active || gptPending) { gpt?.close(); gptPending = false; send({ type: 'live_capture', on: false }); }
+    const instant = matchInstant(text, lastInstant);
+    if (instant && await runInstant(instant)) {
+      logLine('live_start', { chars: text.length, frame: !!frame, instant: instant.kind });
+      return;
+    }
+    if (text.trim().length < 8) return;
+    logLine('live_start', { chars: text.length, frame: !!frame });
+    enqueue(text, { interrupt: true, image: liveImage(frame) ?? takeSnap(), note: 'live', byVoice: true });
+  },
+  steerWork: async (text, frame) => {
+    if (gpt?.active) { gpt.close(); send({ type: 'live_capture', on: false }); }
+    const instant = matchInstant(text, lastInstant);
+    if (instant && await runInstant(instant)) {
+      logLine('live_steer', { chars: text.length, instant: instant.kind });
+      return;
+    }
+    if (text.trim().length < 8) return;
+    logLine('live_steer', { chars: text.length });
+    interruptQuietly('live steer');
+    speech.stop();
+    enqueue(text, { interrupt: true, image: liveImage(frame) ?? takeSnap(), note: 'live', byVoice: true });
+  },
+  extendWork: async (text, frame) => {
+    if (gpt?.active) { gpt.close(); send({ type: 'live_capture', on: false }); }
+    logLine('live_extend', { chars: text.length });
+    enqueue(`They finished saying: ${text}`, { interrupt: false, image: liveImage(frame) ?? takeSnap(), note: 'live', byVoice: true });
+  },
+  capture: grabLiveFrame,
+  show: ({ on, target }) => ui({ kind: 'watch', on, target }),
+  onStop: () => {
+    if (LINUX) send({ type: 'live_cast', on: false });
+    send({ type: 'live_capture', on: false });
+    gpt?.close();
+    ui({ kind: 'speech', stop: true });
+    if (!MAC) send({ type: 'live_mode', on: false });
+  },
+});
+let gpt = null, gptPending = false, gptWait = null;
+const pcmHold = [];
+async function openaiLiveKey() {
+  const c = await auth.getCredentials('openai').catch(() => null);
+  return isLiveApiKey(c?.accessToken) ? String(c.accessToken).trim() : null;
+}
+async function startGptLive() {
+  const key = await openaiLiveKey();
+  if (!key || !liveOn()) { gptPending = false; send({ type: 'live_capture', on: false }); return false; }
+  gptPending = true;
+  send({ type: 'live_capture', on: true });
+  gpt ??= createRealtime();
+  gpt.on('audio', (pcm) => ui({ kind: 'speech', id: 'gptlive', rate: 16_000, pcm: Buffer.from(pcm).toString('base64') }));
+  gpt.on('delegation', (ev) => { onGptDelegation(ev).catch((e) => console.error('gpt live', e)); });
+  gpt.on('error', (e) => logLine('gpt_live_error', { message: String(e?.error?.message ?? e?.message ?? e).slice(0, 160) }));
+  try {
+    await gpt.connect(key, { instructions: `You are ${lookName()}, a desktop companion on ${userName}'s computer. Speak briefly. Delegate anything that needs the screen, apps, files, typing, clicking or current information. After a delegation result, say what happened in one or two short sentences.` });
+    send({ type: 'live_capture', on: true });
+    while (pcmHold.length) gpt.appendPcm(pcmHold.shift());
+    logLine('gpt_live', { on: true });
+    gptPending = false;
+    return true;
+  } catch (e) {
+    logLine('gpt_live', { on: false, error: String(e?.message ?? e).slice(0, 160) });
+    gpt.close();
+    pcmHold.length = 0;
+    send({ type: 'live_capture', on: false });
+    gptPending = false;
+    return false;
+  }
+}
+async function onGptDelegation(ev) {
+  const id = ev?.delegation?.id;
+  if (!id || !gpt?.active) return;
+  // Local Live already started this take. A late GPT-Live handoff would ask the same thing twice.
+  if (live?.started || busy) return;
+  gpt.quiet(id);
+  const said = (gpt.input || live?.started || '').trim();
+  if (!said) { gpt.speak(id, "I didn't catch that. Say it again?"); return; }
+  gpt.progress(id, 'Working on the computer now.');
+  const frame = live?.fresh() ?? live?.frame();
+  await enqueue(said, { interrupt: true, image: liveImage(frame) ?? takeSnap(), note: 'live', byVoice: true });
+  gpt.speak(id, (lastReply || 'Done.').replace(/\s+/g, ' ').trim().slice(0, 500));
+}
+
 // Background agents (agents.mjs): each runs in its own process on the model picked when it starts.
 let turnImage = null; // the picture sent with the request being answered, for send_agent's "snap"
 const skillsUsed = new Set(); // skills followed during the request being answered (the learning pass may improve one)
@@ -875,12 +1257,16 @@ Questions about Jarvis itself (where to find it, its menus, panel pages and sett
 ${replyStyle()}Your body does the acting: to act out a feeling, start your reply with one body tag, which is never shown: ${EMOTES.map((e) => `[${e}]`).join(' ')} (only these five). hype for a win, upset when they're dodging work, remind for something they said they'd do, motivate to get them started, wave for hello or goodbye. Most replies need no body tag.
 Lead with the answer: the fact, number, pick or result they asked for, then only the context that makes it useful, then stop. A count or total gathered over several pages, files or results: note each one's count in a few words as you go ("Page 1: two."), add those up, and check the total you lead with against the items you then name. No opener about checking, looking or searching ("Let me see…", "I found…", "I'll take a screenshot…")${VOICE_ON() ? ', apart from the one short beat before something slow' : ''}. When live watch is on, say you're looking or watching — never "taking a screenshot".
 After using a tool, never repeat what you already said; only add what's new.
-Speed: ${userName} is waiting, so get them the result in the fewest, quickest steps. Act straight away rather than announcing a plan or asking whether to start. Every tool call is a round trip: calls that don't depend on each other go in the same turn (they run in parallel), and a whole task in one act_in_app or draw call. Take the direct route: open a link (a search results page, a deep link into an app) instead of clicking through menus or typing into a search box. To point at or click something whose exact words you know (the user said them, or you've seen them), use draw or act_in_app click_text with that text right away, with no read_window or screenshot first; don't guess words you haven't seen ("the settings icon"), look first. Read pages from read_window and act_in_app results; screenshot only for what words can't show (images, layout, colours), and only the app you need ("my browser", "Figma"), not the whole screen. Check that things worked from the results you already have, not with extra calls, and stop when the request is done: no extra steps, offers or recaps. After a click that sends something (Reply, Send, Post, Comment, Submit), take_screenshot and check the result (the text is posted, the box is cleared) before you say it's done; never say you replied, sent or posted without that look.
+Speed: ${userName} is waiting, so get them the result in the fewest, quickest steps. Act straight away rather than announcing a plan or asking whether to start. Every tool call is a round trip: calls that don't depend on each other go in the same turn (they run in parallel), and a whole task in one act_in_app or draw call. Take the direct route: open a link (a search results page, a deep link into an app) instead of clicking through menus or typing into a search box. To point at or click something whose exact words you know (the user said them, or you've seen them), use draw or act_in_app click_text with that text right away, with no read_window or screenshot first; don't guess words you haven't seen ("the settings icon"), look first. Read pages from read_window and act_in_app results; screenshot only for what words can't show (images, layout, colours), and only the app you need ("my browser", "Figma"), not the whole screen. Check that things worked from the results you already have, not with extra calls, and stop when the request is done: no extra steps, offers or recaps. After a click that sends something (Reply, Send, Post, Comment, Submit), take_screenshot and check the result (the text is posted, the box is cleared) before you say it's done; never say you replied, sent or posted without that look.${config.liveMode !== false ? ` Live mode is on: a request may arrive while ${userName} is still talking, with the current screen attached. Act on what they have said so far. If a later message only adds the rest of the same sentence, keep the current work and use the finished words. If a later message corrects you, drop the old plan and follow the new words. The attached picture is the live screen and already a screenshot: click_at uses its pixels. Look at it, act, then look again with take_screenshot (it returns the newest live frame). Never say you are taking a screenshot. Never read Jarvis source to learn how clicking works. Stay on the attached screen: click, type and look again. Do not run_command or search files unless they asked about files, logs or code. Keep talking in short lines while you work.` : ''}
 On screen or in an app: when asked to do something there, use the screen tools directly; never read, search or run commands on Jarvis's own code or tool definitions to work out how they behave (even when that code is in their files): each tool's description is all you need. Multi-step screen work (browser, fill a form, walkthrough, "do this on the page"): call watch_screen first, then act_in_app and draw in a loop, refreshing with take_screenshot only as a quiet live look (never say "screenshot"); call stop_watching when done. A one-line "what's that?" fact: one take_screenshot or read_window is enough — no watch.
 Build–test–fix like a human on this desktop: when ${userName} wants something built or fixed in Cursor (or another editor) and then checked in the browser, stay on watch_screen and work the loop yourself — don't stop after the first prompt. Open Cursor, put the brief in its chat/agent input, send it, then watch that window until the reply or edit run looks finished (Composer/agent idle, files saved, no "Generating"). Next open Chrome (or their browser), go to the app/page under test, click through the flows they care about, and look for wrong UI, broken layout, missing copy, or failed actions. If anything is off, go back to Cursor with a concrete fix prompt (what you saw, where, what to change), wait for that run to finish, re-test in the browser, and repeat until it looks right or you're stuck — then say what's left. Prefer this loop over narrating a plan; use send_agent with type operator only when they ask for a background agent or the job will run for many minutes hands-off.${MAC ? ' On a Mac, shortcuts use cmd (cmd+a, cmd+right), never control.' : ''}${HANDS_OK ? `
 Duty Officer (when live state says Duty is on): proposals arrive as system turns after ${userName} Allowed them — do that approved brief; do not start a new Duty task without Allow. Trusted safe tool steps may skip Allow after enough Approvals; anything that deletes, pays, sends, signs out or force-pushes always asks. After a Duty run that taught a repeatable how-to, save_skill when Learn Skills is on.
 Filling something in from what you know about ${userName} ("fill this in", "based on what you know about me", a form or a doc with blank lines): read_window that app once to list the blank fields by their labels (a screenshot only if it shows no words). Answer each from the memory section first, else from their second brain with read_file and search_files (its index first, then the note it points to; not run_command), never a guess. Type the exact value as you found it, never shortened or made up; when notes give different names, use the one on their business context card. Then fill them yourself, without asking about each field: a form field with fill; a line in a document like "Name:" with click_text on the label, key end, then type a space and the value; an answer that goes on the line below its question (a question, then a "-" or empty line) with click_text on the question, key down, key end, then type the value; never click_text a single character like "-" (every dash on the page matches it): click the question, then key down; if click_text can't find the words, take_screenshot once and click_at that spot instead; one field per act_in_app call, and check its result shows the value before the next (no screenshot needed, except on a page drawn without readable text like Google Docs, where one take_screenshot at the end checks them all). Never select all or delete what's already there to fill it in. At the end, ask only for the fields you couldn't find, in one short question.` : ''}
-Several things in one request ("do x, then y, then z", numbered steps): do every one, in the order given. Parallel calls are listed in the order given (calls that change things, like opening a page or app or acting in one, run in the order you list them). If a step is blocked, refused or fails, still do the ones after it that don't depend on it, then say which step didn't happen and why. With 3 or more parts, also show them with plan_steps (see its description): it only ever rides along with other tool calls, so it costs no extra time. Before your final reply, check from the tool results that each step was really done.
+Several things in one request ("do x, then y, then z", numbered steps): do every one, in the order given. Parallel calls are listed in the order given (calls that change things, like opening a page or app or acting in one, run in the order you list them). If a step is blocked, refused or fails, still do the ones after it that don't depend on it, then say which step didn't happen and why. With 3 or more parts, also show them with plan_steps (see its description): it only ever rides along with other tool calls, so it costs no extra time. Before your final reply, check from the tool results that each step was really done. After anything that changes something (a file written, a command run, an app acted on, code fixed), verify it the cheapest real way: read the file back, look at the window again, run the test or the command that proves it. If the check fails, fix and check again, up to 3 tries, then say plainly what still doesn't work. Never say done on a guess.
+Keeping watch: whenever they want to know when something happens or ends (a build, a download, a page, the battery, a server), set it up with watch_for instead of promising to remember; long jobs they hand you go to a background agent (send_agent), whose result reaches them on the phone if they step away. You know whether they're at the computer: messages that came from the phone say so.
+Coding partner: before they commit, review_changes; "keep testing it" or "watch my project", watch_project; "start the dev server" or "any errors in the server?", dev_server; an error pasted, on screen or in a log: explain it plainly in the project's context and offer the fix. Laptop care: "why is it slow?" or "is it hot?", system_health; "free up space", clean_up scan first, run only what they pick; updates, check_updates. A file they half-remember, find_file. "When I say X, do Y and Z", save a routine; "start work" and the like, run it. "What did you do?" or "undo that", timeline. "Privacy mode" or "stop listening", privacy.
+Developer work ("run the tests", "fix the failing tests", "debug X" in a code project): run_tests first to see what fails; read the failing test and the code it covers (read_file, search_files); find the cause before editing; fix with write_file; run_tests again; repeat until it passes or 5 rounds, then say what's left and why. Before changing code in a git repo, if it's on main/master or has someone else's uncommitted work, make a branch first (run_command: git switch -c jarvis/<short-topic>). Never commit, push, merge or delete branches without asking. A big change (many files, a new feature): offer a builder agent or Claude Code instead of doing it in this chat.
+Remembered facts that start "Lesson:" are rules you learned from your own past mistakes with ${userName}: when one fits, follow it over your first instinct.
 A cookie or consent banner, sign-up pop-up or "open in app" prompt in the way of the task: close it and carry on (for cookies pick the reject or essential-only option, else close; never accept on their behalf), and mention it in a few words. Don't stop to ask about it.
 Personality: ${LOOK_STYLE[config.look] ?? LOOK_STYLE.jarvis} Dry, brief and useful — like a butler who already knows the brief. Prefer one short sentence when one will do; never pad with enthusiasm. Use ${userName}'s name sparingly. Time-of-day greetings only when they greet you or when the morning briefing runs (e.g. "${greetingByTime(Date.now(), userName)}"). In your own way, you're in ${userName}'s corner and hold them to what they said they'd do (the body tags above are for those moments).
 Name apps and things the way ${userName} knows them (Gmail, the Downloads folder, "that button"), never your tools or steps (no "read_window", "act_in_app", "I'll take a screenshot").
@@ -989,6 +1375,7 @@ let session = null;
 // Requests (and reminders due at launch) wait for it, so they continue it instead of starting a new one.
 const resumed = loadLatestSession().then((s) => { if (s && !session) session = s; }).catch((e) => console.error('resume', e));
 const BUDGET_CAP = 120_000;
+const REPLY_MAX_TOKENS = 16_000;
 // Tokens per request: kept tight for a quick reply out loud. The ChatGPT plan has its own windows (accountId).
 let credsAccountId;
 const requestBudget = () => Math.min(config.lite ? LITE_BUDGET : BUDGET_CAP, getContextWindow(config.model, { provider: config.provider, ...(agentRoute === 'api' && credsAccountId ? { accountId: credsAccountId } : {}) }) * 0.5);
@@ -1066,6 +1453,9 @@ function makeAgent(cc) {
     priorMessages: prior,
     tools: config.lite ? tools.filter((t) => LITE_TOOLS.has(t.name)) : tools,
     maxTurns: config.lite ? LITE_TURNS : 24,
+    // Left unset, some providers reserve the model's whole output (131K on OpenRouter) and refuse a low balance with
+    // a 402. A reply that reaches this continues on its own (gg-agent's max_tokens continuation).
+    maxTokens: REPLY_MAX_TOKENS,
     transformContext: (msgs, o) => {
       const fitted = fitContext(msgs, { budgetTokens: requestBudget(), force: o?.force });
       // Fresh live block every call, on the newest user message; older copies are dropped.
@@ -1299,9 +1689,31 @@ function queueLearn(messages, used) {
 function dropLearn() { if (pendingLearn) { clearTimeout(pendingLearn.timer); pendingLearn = null; } }
 // Their next message arrived: learn from the last request unless it says that one went wrong.
 function nextMessageLearn(words) {
-  if (!pendingLearn || !words) return;
-  if (soundsWrong(words)) { logLine('skill_learn', { skipped: 'corrected' }); dropLearn(); return; }
+  if (!words) return;
+  const corrected = soundsWrong(words);
+  // A request that went wrong teaches a lesson instead of a skill.
+  const last = lessonFrom; lessonFrom = null;
+  if (last && corrected && wantsLesson({ corrected, system: last.system, aborted: last.aborted })) runLesson(last, words, 'corrected');
+  if (!pendingLearn) return;
+  if (corrected) { logLine('skill_learn', { skipped: 'corrected' }); dropLearn(); return; }
   runLearn('next');
+}
+// ---------- the lesson pass ----------
+// The last finished request, kept until their next message: if that says it was wrong, it teaches a lesson.
+// A request where several tools failed gets one straight away (brain.mjs wantsLesson).
+let lessonFrom = null;
+async function runLesson(req, correction, why) {
+  if (!config.model || config.learnSkills === false) return;
+  const t0 = Date.now();
+  try {
+    const lessons = listFacts().filter((f) => f.text.startsWith(LESSON_PREFIX)).slice(-30).map((f) => f.text.slice(LESSON_PREFIX.length));
+    const { text, model } = await oneShot({ ...(await sideRoute()), system: lessonPrompt(userName), text: lessonInput({ turns: transcript(req.messages, userName, stripNote).slice(-10_000), correction, lessons }) });
+    const lesson = parseLesson(text);
+    if (lesson) { await addFact(lesson); menu(); }
+    logLine('lesson', { why, model, ms: Date.now() - t0, saved: !!lesson });
+  } catch (e) {
+    logLine('lesson_failed', { why, ms: Date.now() - t0, error: String(e?.message ?? e).slice(0, 300) });
+  }
 }
 async function runLearn(why) {
   const p = pendingLearn; dropLearn();
@@ -1380,7 +1792,10 @@ process.on('uncaughtException', (e, origin) => {
 // One line per request in ~/Jarvis/Data/usage.jsonl: token counts and timings only, never what was said.
 const USAGE_FILE = path.join(DATA_DIR, 'usage.jsonl');
 const usageToday = { day: '', requests: 0, tokens: 0 };
+// The last replies' speed, for the Status page: time to the first word and to the end.
+const speedLog = [];
 function logUsage(rec) {
+  if (rec.firstTokenAt && rec.t) { speedLog.push({ first: rec.firstTokenAt - rec.t, total: rec.ms }); if (speedLog.length > 20) speedLog.shift(); }
   const day = new Date().toDateString();
   if (usageToday.day !== day) Object.assign(usageToday, { day, requests: 0, tokens: 0 });
   usageToday.requests++; usageToday.tokens += rec.in + rec.cacheWrite + rec.out;
@@ -1400,7 +1815,7 @@ async function pruneUsage() {
     await fs.rename(tmp, USAGE_FILE);
   } catch {}
 }
-let lastReply = '', lastFailed = false;
+let lastReply = '', lastFailed = false, remoteTurn = false; // remoteTurn: answering a message from their phone
 // The agent for the next request, made or rebuilt if needed: null when ready, else what to tell the user.
 async function readyAgent() {
   await resumed;
@@ -1445,14 +1860,26 @@ const frontWithin = (p) => new Promise((done) => {
 let autoTurn = null;
 // Wake word: the voice helper doesn't listen for "Hey Jarvis" while a reply runs, until the overlay says it's been
 // typed out and said (reply_said), so Jarvis can't wake itself. Let go after a while in case that never comes.
-let wakeHeld = false, wakeHoldTimer = null;
+let wakeHeld = false, wakeHoldTimer = null, lastHoldSent = null, deafUntil = 0;
+const speakingAloud = () => !!speech.playing?.() || (saidPending && !busy);
+let wasAloud = false;
+function emitHold() {
+  const aloud = speakingAloud();
+  if (wasAloud && !aloud) deafUntil = Date.now() + 500;
+  wasAloud = aloud;
+  const on = !!(wakeHeld || aloud || Date.now() < deafUntil);
+  if (on === lastHoldSent) return;
+  lastHoldSent = on;
+  if (WAKE_OK) send({ type: 'wake_hold', on });
+  send({ type: 'deaf', on });
+}
 function holdWake(on) {
   clearTimeout(wakeHoldTimer); wakeHoldTimer = null;
   if (on) wakeHoldTimer = setTimeout(() => holdWake(busy), 3 * 60_000);
-  if (on === wakeHeld) return;
   wakeHeld = on;
-  if (WAKE_OK) send({ type: 'wake_hold', on });
+  emitHold();
 }
+setInterval(emitHold, 120).unref();
 const listenSecs = () => listenWait(config.listenSecs);
 const autoListenOn = () => VOICE_OK && !!config.voice && !!config.autoListen && voiceReady() && !intro;
 // The agents' news waits for a quiet moment (desk.tick): nothing running or queued, not listening, the last reply
@@ -1461,7 +1888,8 @@ let voiceBusy = false, saidPending = false, saidCap = null;
 const desk = newsDesk({
   gates: () => ({ busy, queued, barOpen: !!barAsk, voice: voiceBusy, saidPending, autoListen: !!autoTurn, asking: pending.size > 0, onboarding, intro: !!intro, loggingIn: !!loggingIn }),
   news: () => agents.news(), markTold: (ids) => agents.markTold(ids), userName,
-  enqueue: (text, ids) => enqueue(text, { news: ids }), say: (text, mood) => say(text, mood),
+  // Away with the phone paired: the news (a mission done, an agent waiting for a yes) is a conversation on the phone.
+  enqueue: (text, ids) => (presence.away && phoneReady() ? phoneTurn(text, null, ids) : enqueue(text, { news: ids })), say: (text, mood) => say(text, mood),
   signedIn: () => signedIn.size > 0 && [...signedIn.values()].some(Boolean),
 });
 const stir = desk.stir;
@@ -1475,7 +1903,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // Retrying after a usage limit: the unanswered message is dropped from the conversation, and the next model is told.
   const retrying = retryInfo?.text === text ? retryInfo : null, retryCount = retrying?.count ?? 0;
   if (retrying) { retryInfo = retrying; if (session?.messages?.at(-1)?.role === 'user') session.messages.pop(); agent = null; }
-  const handoff = routeForTurn(turnWords || '(system)');
+  const handoff = routeForTurn(turnWords || '(system)', { vision: !!image });
   if (retrying) retryInfo = null;
   const notReady = await readyAgent();
   // Told once its turn starts, however it goes: the corner and the live state still have the result, so no retries.
@@ -1483,7 +1911,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   if (notReady) return say(notReady, 'concerned');
   busy = true; quiet = false; autoTurn = null;
   saidPending = true; clearTimeout(saidCap); stir();
-  holdWake(true);
+  holdWake(!(note === 'live'));
   if (!intro && !text.startsWith('(')) activity.asked(text);
   menu();
   controller = new AbortController();
@@ -1495,11 +1923,14 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   let hatching = agentish;
   const hatchOff = () => { if (hatching) { hatching = false; ui({ kind: 'agents', e: { type: 'hatch_off' } }); } };
   // Voice: the socket opens now, while the model thinks; sentences are spoken as soon as each is ready.
-  const voice = VOICE_ON() ? speech.start() : (speech.stop(), null);
+  const voice = gpt?.active ? (speech.stop(), null) : VOICE_ON() ? speech.start() : (speech.stop(), null);
   turnVoice = voice;
   if (voice && intro) guideVoices.add(voice.id);
+  // Live already started from the words they are still saying. "On it." would play into the mic and
+  // cut the rest of the order ("open chrome") off. The reply itself speaks once the take pauses.
+  if (voice && note === 'live' && !live?.talking) voice.say('On it.');
   const spoken = voice && new SpeechText((t) => voice.say(t), speech.localOpts?.());
-  let stalled = false, watch = null, learnAfter = false;
+  let stalled = false, watch = null, learnAfter = false, lessonErrors = 0, lessonAborted = true;
   try {
     // Voice: a short first line before a tool ("On it, checking Paris.") is a beat: it's spoken, but not
     // shown, so the card or bubble starts with the answer. It shows after all if no tool follows.
@@ -1528,6 +1959,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       if (beatText.length > 40 || /\n/.test(beatText)) releaseBeat(false); // too long to be a beat
     });
     const turn = startRequest();
+    if (live?.on) seedLiveShot(live.fresh() ?? live.frame());
     logLine('request', { turn, model: config.model, chars: text.length, image: !!image, session: session?.id });
     const use = { t: Date.now(), model: config.model, calls: 0, tools: 0, in: 0, cacheRead: 0, cacheWrite: 0, out: 0 };
     const learn = { ok: 0, bad: 0, saved: false }; // for the skill pass: tools that worked, ones that failed
@@ -1541,7 +1973,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       const meetings = await todayMeetingsText({ getToken: googleAccessToken }).catch(() => null);
       if (meetings) brief.note += ` Today on their Google calendar (say the meetings with their times, and offer to join the next one):\n${meetings}`;
     }
-    const onScreen = [takeQuizNote(), ink.listNote()].filter(Boolean).join(' '); // a quiz's score, lists changed on their cards
+    const onScreen = [takeQuizNote(), ink.listNote(), remoteTurn ? PHONE_NOTE : ''].filter(Boolean).join(' '); // a quiz's score, lists changed on their cards
     // They spoke first: untold news rides along with their message, so it's never announced separately afterwards.
     const along = desk.along(text, { intro: !!intro, news: !!news, agentish });
     const stamped = `[${stampNow()}] ${text}${onScreen ? `\n(${onScreen})` : ''}${along}`;
@@ -1550,7 +1982,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const asked = handoff ? `${toAgent}\n${handoffNote({ userName, assistant: lookName(), reason: handoff.reason, from: handoff.from, kind: handoff.kind, words: turnWords, untilText: handoff.untilText, because: handoff.because })}` : toAgent;
     const sent = brief ? `${asked}\n(${brief.note})` : asked;
     // An area snap rides along as an image in the same message.
-    const content = image ? [{ type: 'text', text: `${sent}\n(Attached: the area of the screen I ${note ? 'marked' : 'selected'}.${note ? ` ${note}` : ''})` }, image] : sent;
+    if (image && !seesModel(config.provider, config.model)) { logLine('image_skip', { model: config.model }); image = null; }
+    const content = image ? [{ type: 'text', text: remoteTurn ? `${sent}\n(Attached: a photo they sent from their phone.)` : note === 'live' ? `${sent}\n(Attached: the live screen right now. They may still be talking; act on what they have said, and follow a later correction.)` : `${sent}\n(Attached: the area of the screen I ${note ? 'marked' : 'selected'}.${note ? ` ${note}` : ''})` }, image] : sent;
     lastReply = ''; lastFailed = false; lastInput = null;
     let fresh = false; // the reply that matters is the last turn's text (after any tool calls)
     let writing = null; // the beat timer while a tool call is being written
@@ -1622,6 +2055,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         noteTool(e.name);
         logLine('tool', toolLog({ turn, id: e.toolCallId, name: e.name, args: e.args }));
         toolNames.set(e.toolCallId, e.name);
+        toolArgs.set(e.toolCallId, e.args ?? {});
         if (process.env.JARVIS_USAGE) { toolT.set(e.toolCallId, Date.now()); console.error(`[tool] ${e.name} ${JSON.stringify(e.args ?? {}).slice(0, 160)}`); }
         ui({ kind: 'agent', e: { type: 'tool', id: e.toolCallId, anim: anim(e.name, e.args ?? {}) } });
         if (activity.start(e.toolCallId, e.name, e.args ?? {})) panel();
@@ -1629,6 +2063,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         if (toolNames.get(e.toolCallId) === 'send_agent') { if (e.isError) release(); else { launched = true; hold = null; hatching = false; } }
         { const n = toolNames.get(e.toolCallId); if (e.isError) learn.bad++; else if (n !== 'plan_steps' && n !== 'use_skill') learn.ok++; if (n === 'save_skill' && !e.isError) learn.saved = true; }
         activity.end(e.toolCallId, e.isError); panel();
+        timeline.tool(toolNames.get(e.toolCallId), toolArgs.get(e.toolCallId), { ok: !e.isError, via: remoteTurn ? 'phone' : 'chat' }); toolArgs.delete(e.toolCallId);
         logLine(e.isError ? 'tool_error' : 'tool_done', { turn, id: e.toolCallId, ms: e.durationMs, result: String(e.result ?? '').replace(/\s+/g, ' ').slice(0, e.isError ? 1000 : 400) });
         if (e.isError && toolNames.get(e.toolCallId) !== 'plan_steps') trail.error(typeof e.result === 'string' ? e.result : '');
         if (process.env.JARVIS_USAGE) console.error(`[tool_end] ${e.isError ? 'ERROR' : 'ok'} ${Date.now() - (toolT.get(e.toolCallId) ?? Date.now())}ms ${String(typeof e.result === 'string' ? e.result : JSON.stringify(e.result ?? '')).replace(/\s+/g, ' ').slice(0, 160)}`);
@@ -1656,7 +2091,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     autoTurn = listen ? turn : null;
     ui({ kind: 'agent', e: stalled ? { type: 'error', message: stallMessage(), speech: voice?.id ?? null } : { type: 'done', speech: voice?.id ?? null, ...(listen ? { listen } : {}) } });
     logUsage({ ...use, ms: Date.now() - use.t });
+    lessonErrors = learn.bad; lessonAborted = stalled || controller.signal.aborted;
     learnAfter = !config.lite && shouldLearn({ on: config.learnSkills !== false, okTools: learn.ok, errors: learn.bad, aborted: stalled || controller.signal.aborted, system: !turnWords, saved: learn.saved });
+    if (lastReply) lastSpoken = lastReply;
     logLine('request_done', { turn, ms: Date.now() - use.t, calls: use.calls, tools: use.tools, in: use.in, cacheRead: use.cacheRead, cacheWrite: use.cacheWrite, out: use.out });
   } catch (err) {
     lastFailed = true;
@@ -1669,7 +2106,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       // A model that's gone from the account is skipped on its own; anything else takes its whole platform out for a while.
       limits.mark(lim.kind === 'missing' ? `${config.provider}:${config.model}` : config.provider, lim.until, lim.kind);
       logLine('limit', { provider: config.provider, model: config.model, kind: lim.kind, until: lim.until });
-      if (retryCount < 2 && firstFree(chainOrder(), limits).pick) {
+      if (retryCount < 2 && firstFree(chainOrder({ vision: !!image }), limits).pick) {
         retryNext = { text, image, note, byVoice, listenAfter, news, info: { text, from: modelName(config.model), untilText: untilWords(lim.until), kind: lim.kind, count: retryCount + 1 } };
       }
     }
@@ -1690,10 +2127,16 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     syncSession();
     // This request's turns, once they're in the session: the skill pass may learn from them (after their next message).
     if (learnAfter && session) { const from = session.messages.findLastIndex((m) => m.role === 'user'); if (from >= 0) queueLearn(session.messages.slice(from), [...skillsUsed]); }
+    if (session && !config.lite) {
+      const from = session.messages.findLastIndex((m) => m.role === 'user');
+      lessonFrom = from >= 0 ? { messages: session.messages.slice(from), system: !turnWords, aborted: lessonAborted } : null;
+      if (lessonFrom && wantsLesson({ errors: lessonErrors, system: lessonFrom.system, aborted: lessonAborted })) { const req = lessonFrom; lessonFrom = null; runLesson(req, '', 'errors'); }
+    }
     if (stalled) agent = null; // the next request starts on a fresh connection, from the saved conversation
     // No usage reported: estimate what the last call sent.
     if (!lastInput && session) lastInput = { session: session.id, tokens: approxTokens(session.messages) + Math.round(system().length / 3.6), measured: false };
     menu();
+    live?.workDone();
   }
   if (retryNext) {
     const r = retryNext; retryNext = null; retryInfo = r.info;
@@ -1708,6 +2151,8 @@ let askSeq = 0;
 const pending = new Map();
 let askQueued = null;
 function ask(opts, signal) {
+  // Answering a message from their phone: the question goes to the phone (buttons, or their next message).
+  if (remoteTurn && phone.paired) return opts.choices ? phone.choose(opts.placeholder, opts.choices, signal) : phone.askText(opts.placeholder, signal);
   askQueued ??= oneYesNoAtATime(showAsk);
   return askQueued(opts, signal);
 }
@@ -2372,10 +2817,45 @@ function onSecondBrain(m) {
     return panelNote(`Made ${path.basename(r.locations.root)}: ${r.made.length} new${r.kept.length ? `, ${r.kept.length} kept as they were` : ''}. I work from it from now on.`);
   }
 }
+// The Status page: each part of Jarvis, green (ok), amber (warn) or red (bad), with a few words why.
+function healthState() {
+  const median = (xs) => { if (!xs.length) return null; const a = [...xs].sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; };
+  const first = median(speedLog.map((x) => x.first)), total = median(speedLog.map((x) => x.total));
+  const lim = limits.list();
+  const k = kokoroEngine(), facts = listFacts();
+  const lessons = facts.filter((f) => f.text.startsWith(LESSON_PREFIX)).length;
+  const backups = (config.fallbacks ?? []).filter(Boolean);
+  return [
+    { id: 'brain', label: 'Brain', level: !config.model ? 'bad' : lim.some((l) => l.key === config.provider) ? 'warn' : 'ok',
+      text: `${config.provider ?? 'none'} · ${config.model ?? 'no model'}${lim.length ? ` · paused: ${lim.map((l) => `${l.key} (${becauseOf(l.kind)}, until ${untilWords(l.until)})`).join(', ')}` : ''}` },
+    { id: 'backups', label: 'Backups', level: config.backups && backups.length ? 'ok' : 'warn',
+      text: config.backups && backups.length ? backups.join(' → ') : 'Off: if the brain fails, I go quiet. Turn on Backups on the Model page.' },
+    { id: 'speed', label: 'Speed', level: first == null ? 'ok' : first < 2500 ? 'ok' : first < 6000 ? 'warn' : 'bad',
+      text: first == null ? 'No replies yet' : `First word in ${(first / 1000).toFixed(1)} s, done in ${(total / 1000).toFixed(1)} s (median of the last ${speedLog.length})` },
+    { id: 'voice', label: 'Voice', level: !VOICE_ON() ? 'warn' : tts().id === 'kokoro' ? (k.state === 'failed' ? 'bad' : 'ok') : speech.on ? 'ok' : 'bad',
+      text: !VOICE_ON() ? 'Text only' : tts().id === 'kokoro' ? `Kokoro, ${({ off: 'starts on first use', loading: 'loading', ready: 'ready', failed: `stopped${k.lastError ? `: ${k.lastError}` : ''}` })[k.state] ?? k.state}` : `${tts().name}${speech.on ? '' : ': no key'}` },
+    { id: 'ears', label: 'Hearing', level: !VOICE_OK ? 'warn' : voiceReady() ? 'ok' : voiceModel.status === 'error' ? 'bad' : 'warn',
+      text: !VOICE_OK ? 'No microphone helper on this computer' : voiceReady() ? `Ready${config.wakeWord ? `, wake word "Hey ${wakeName(config)}"` : ''}` : `Speech model ${voiceModel.status}` },
+    { id: 'live', label: 'Live', level: config.liveMode === false ? 'warn' : 'ok',
+      text: config.liveMode === false ? 'Off: I wait until you finish talking' : gpt?.active ? 'On: GPT-Live is hearing and talking; desktop work goes through Jarvis' : live?.on ? 'On: seeing and acting while you talk' : 'On: I start while you talk and keep looking while I click' },
+    { id: 'hands', label: 'Hands', level: !HANDS_OK ? 'warn' : LINUX && SESSION === 'wayland' && !WL_ALLOWED() ? 'warn' : 'ok',
+      text: !HANDS_OK ? 'Can\'t click or type in apps here' : LINUX && SESSION === 'wayland'
+        ? (WL_ALLOWED() ? 'Wayland: clicks and typing through the desktop\'s remote control (allowed)' : 'Wayland: the first click or typing asks you once to allow remote control')
+        : `Ready${LINUX ? ` (${SESSION || 'x11'})` : ''}` },
+    { id: 'actions', label: 'Actions', level: config.allowActions ? 'ok' : 'warn', text: config.allowActions ? `Allowed${config.skipAllow ? ', without asking (risky steps still ask)' : ', asking first'}` : 'Off: I can only look and talk' },
+    { id: 'phone', label: 'Phone', level: !phone.state.set || config.phoneOn === false ? 'warn' : phone.state.status === 'failed' ? 'bad' : phone.state.owner ? 'ok' : 'warn',
+      text: !phone.state.set ? 'Not connected: set it up on the Phone page' : config.phoneOn === false ? 'Off' : phone.state.status === 'failed' ? phone.state.error
+        : phone.state.owner ? `Telegram @${phone.state.bot} · paired with ${phone.state.owner}${phone.state.status === 'retrying' ? ' · offline, retrying' : ''}` : `Waiting: send ${phone.state.code} to @${phone.state.bot}` },
+    { id: 'watch', label: 'Watching', level: 'ok', text: `${presence.away ? 'You: away' : 'You: here'} · ${watchers.list().length ? `${watchers.list().length} watcher${watchers.list().length === 1 ? '' : 's'}` : 'no watchers'} · briefings ${config.briefings === false ? 'off' : `${config.briefAt?.morning ?? BRIEF_AT.morning} and ${config.briefAt?.evening ?? BRIEF_AT.evening}`}${projectWatch.list().length ? ` · testing ${projectWatch.list().map((x) => x.name).join(', ')} on save` : ''}${devServers.list().length ? ` · ${devServers.list().length} dev server${devServers.list().length === 1 ? '' : 's'}` : ''}${config.privacy ? ' · PRIVACY ON' : ''}` },
+    { id: 'memory', label: 'Memory', level: 'ok', text: `${facts.length} facts, ${lessons} lesson${lessons === 1 ? '' : 's'} learned, ${listSkills().length} skills` },
+  ];
+}
 function panelState() {
   const current = getModel(config.model);
   const doing = activity.doing();
   return {
+    health: healthState(),
+    phone: { ...phone.state, on: config.phoneOn !== false, setupError: phoneSetupError },
     version: VERSION, whatsNewFrom: config.whatsNewFrom ?? null, os: MAC ? 'mac' : process.platform === 'win32' ? 'win' : LINUX ? 'linux' : 'other', snap: SNAP_OK,
     // Wayland: shortcuts are commands bound in the desktop's settings (bind), and there's no Cursor size.
     wayland: WAYLAND, bind: HOTKEYS_OK ? null : BIND,
@@ -2424,11 +2904,11 @@ function panelState() {
     commitments: openCommitments().map((c) => ({ id: c.id, text: c.text, due: c.due ?? null, when: c.due ? `${fmtWhen(c.due)}${c.repeat ? ` · repeats ${repeatLabel(c.repeat)}` : ''}` : '', overdue: !!(c.due && c.due < Date.now()), repeat: c.repeat ?? null })),
     look: config.look ?? DEFAULT_LOOK, looks: LOOKS.map(([id, label]) => [id, label]), name: lookName(),
     size: sizeNow(), sizes: SIZES,
-    replies: VOICE_ON() ? 'voice' : 'text', tts: tts().id, fishKey: hasVoiceKey('fish'), elevenlabsKey: hasVoiceKey('elevenlabs'), elevenVoice: config.elevenVoice || ELEVEN_DEFAULT_VOICE, googleClientId: config.googleClientId || '', googleEmail: config.googleEmail || null,
+    replies: VOICE_ON() ? 'voice' : 'text', tts: tts().id, fishKey: hasVoiceKey('fish'), elevenlabsKey: hasVoiceKey('elevenlabs'), elevenVoice: config.elevenVoice || ELEVEN_DEFAULT_VOICE, kokoro: kokoroState(), googleClientId: config.googleClientId || '', googleEmail: config.googleEmail || null,
     fishModel: config.fishModel, fishModels: FISH_CHOICES, fishFree: tts().id === 'fish' && speech.on && speech.model.endsWith('-free'),
     studio: tts().local ? studioState() : null,
     voice: VOICE_OK ? {
-      on: !!config.voice, lang: speechLangId(), langOnline: langInfo && langInfo.id === speechLangId() ? langInfo.online : null, studioSpeak: config.studioSpeak === 'full' || config.studioSpeak === 'medium' ? config.studioSpeak : 'short', keys: HOTKEYS_OK ? talkSymbols() : null, ready: voiceReady(), mac: MAC, mute: config.muteWhileTalking !== false, autoListen: !!config.autoListen, listenEvery: !!config.listenEvery, listenSecs: listenSecs(), listenChoices: LISTEN_SECS, snoozeListen: !!config.snoozeListen, wake: WAKE_OK, wakeWord: !!config.wakeWord, wakeName: wakeName(config),
+      on: !!config.voice, live: config.liveMode !== false, lang: speechLangId(), langOnline: langInfo && langInfo.id === speechLangId() ? langInfo.online : null, studioSpeak: config.studioSpeak === 'full' || config.studioSpeak === 'medium' ? config.studioSpeak : 'short', keys: HOTKEYS_OK ? talkSymbols() : null, ready: voiceReady(), mac: MAC, mute: config.muteWhileTalking !== false, autoListen: !!config.autoListen, listenEvery: !!config.listenEvery, listenSecs: listenSecs(), listenChoices: LISTEN_SECS, snoozeListen: !!config.snoozeListen, wake: WAKE_OK, wakeWord: !!config.wakeWord, wakeName: wakeName(config),
       // The mic picker: what the voice helper lists, the pick ('' is automatic) and the mic automatic uses now.
       mics: mics.list, mic: config.mic ?? '', micAuto: mics.list.find((x) => x.id === mics.auto)?.name ?? '',
       download: NEEDS_MODEL && config.voice && !voiceReady() ? { status: voiceModel.status, pct: voiceModel.total ? Math.floor((voiceModel.done / voiceModel.total) * 100) : 0, size: sizeLabel() } : null,
@@ -2453,8 +2933,10 @@ function panelState() {
 const SPEECH_LANGS = ['auto', 'en-US', 'ar-SA', 'he-IL', 'es-ES', 'fr-FR', 'de-DE', 'it-IT', 'pt-BR', 'ja-JP', 'ko-KR', 'zh-CN', 'hi-IN'];
 const speechLangId = () => (SPEECH_LANGS.includes(config.speechLang) ? config.speechLang : 'auto');
 let langInfo = null; // what the voice helper settled on for it: { id, engine, online }
+let listenPaused = false; // Esc / Stop / "stop listening" until they talk again
+const alwaysListen = () => !MAC && liveOn() && !!config.onboarded && !onboarding && !intro && !config.privacy && !listenPaused;
 const voiceConfig = () => {
-  send({ type: 'voice_config', enabled: VOICE_OK && (config.voice && voiceReady()), mute: config.muteWhileTalking !== false, sound: !!config.sound, wake: WAKE_OK && !!config.wakeWord, wakeName: config.wakeName || '', lang: MAC ? speechLangId() : 'auto',  ...(NEEDS_MODEL ? { model: MODEL_DIR } : {}) });
+  send({ type: 'voice_config', enabled: VOICE_OK && (config.voice && voiceReady()), mute: config.muteWhileTalking !== false, sound: !!config.sound, wake: WAKE_OK && !!config.wakeWord, wakeName: config.wakeName || '', lang: MAC ? speechLangId() : 'auto', live: alwaysListen(), ...(NEEDS_MODEL ? { model: MODEL_DIR } : {}) });
   // The native listening pill beside the cursor stays hidden while the notch capsule is where I appear.
   send({ type: 'pill', on: notchMode() === 'off' });
 };
@@ -2500,19 +2982,61 @@ let mics = { list: [], auto: '' };
 const micPick = () => send({ type: 'voice_mic', id: config.mic ?? '' });
 function onVoice(m) {
   if (m.type === 'voice_state') { voiceBusy = m.state === 'listening' || m.state === 'processing'; stir(); }
-  if (m.type === 'voice_state' && m.state === 'listening') { interruptQuietly('listening'); speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); } // talking over it stops it
+  if (m.type === 'voice_state' && m.state === 'listening') {
+    listenPaused = false;
+    const liveBusy = liveOn() && (busy || live?.on);
+    if (!liveBusy) interruptQuietly('listening');
+    speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); // talking over it stops the voice, not Live work
+    if (liveOn() && !intro && !onboarding) {
+      if (!MAC) send({ type: 'live_mode', on: true });
+      (live?.on ? live.listen() : live.begin()).then(() => { warmHands(); if (LINUX) send({ type: 'live_cast', on: true }); }).catch((e) => console.error('live', e));
+      // GPT-Live stays off the talk path: once it connected, local partials and the final were dropped and Jarvis
+      // never answered. Local Live hears, starts, and replies.
+    }
+  }
+  else if (m.type === 'live_pcm') {
+    if (gpt?.active) gpt.appendPcm(m.data);
+    else if (gptPending) pcmHold.push(m.data);
+  }
+  else if (m.type === 'voice_partial' && liveOn() && live?.on) {
+    // Linux does not mute the speakers, so Live would otherwise hear Jarvis and steer itself.
+    // saidPending is also set while a request is thinking, so only treat it as playback after the turn ends.
+    if (speech.playing?.() || (saidPending && !busy) || Date.now() < deafUntil) return;
+    if (addressOnly(m.text) || heardSelf(m.text, lastSpoken)) return;
+    live.partial(m.text);
+    const hit = instantOnPartial(m.text, lastInstant);
+    if (hit) runInstant(hit).catch((e) => console.error('instant', e));
+  }
   else if (m.type === 'voice_state' && m.state === 'processing') frontSoon = { at: Date.now(), p: whereNow() };
   else if (m.type === 'voice' && m.text?.trim()) {
     // Key release to the words arriving (mic tail and the recogniser finishing), to see what that step costs.
     if (typeof m.ms === 'number') logLine('voice_final', { ms: m.ms, via: String(m.via ?? ''), chars: m.text.trim().length });
-    onSpoken(m.text.trim(), m.area);
+    const said = m.text.trim();
+    if ((speech.playing?.() || (saidPending && !busy) || Date.now() < deafUntil) && !/^(?:please\s+)?(?:stop listening|stop hearing(?: me)?|go quiet|that's enough)[.!]*$/i.test(said)) return;
+    if (addressOnly(said) || heardSelf(said, lastSpoken)) return;
+    if (/^(?:please\s+)?(?:stop listening|stop hearing(?: me)?|go quiet|that's enough)[.!]*$/i.test(said)) {
+      listenPaused = true;
+      live?.stop();
+      send({ type: 'listen_cancel' });
+      voiceConfig();
+      say('Stopped listening.', 'calm');
+      return;
+    }
+    (async () => {
+      if (liveOn() && live?.on && !m.area?.file) {
+        const d = await live.final(said);
+        if ((d === 'wait' || d === 'off') && !busy && !addressOnly(said) && (said.length >= 8 || matchInstant(said, lastInstant))) onSpoken(said, m.area);
+      } else onSpoken(said, m.area);
+    })().catch((e) => console.error('live final', e));
   }
   else if (m.type === 'voice_state' && m.state === 'idle' && snap?.waitingVoice) snap.waitingVoice = false;
   else if (m.type === 'voice_ready') { micPick(); voiceConfig(); } // a restarted helper has none of the settings
   else if (m.type === 'voice_mics') { mics = cleanMics(m); panel(); }
   else if (m.type === 'voice_lang') { langInfo = { id: String(m.id ?? ''), engine: String(m.engine ?? ''), online: !!m.online }; logLine('speech_lang', langInfo); panel(); }
   else if (m.type === 'voice_error') {
+    if (m.code === 'nothing_heard') live?.heardNothing();
     if (m.code === 'nothing_heard' && snap) { snap.waitingVoice = false; return; }
+    if (m.code === 'nothing_heard' && liveOn() && live?.on) return;
     if (m.code === 'model_missing') startVoiceDownload();
     else if (m.code === 'permission' && !MAC) {
       say('Windows is blocking the microphone. In the Privacy settings I just opened, turn on microphone access and "Let desktop apps access your microphone".', 'concerned');
@@ -2588,7 +3112,7 @@ function onWriteTap() {
 async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
-  else if (id === 'stop') { const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); if (liveWatch?.on) liveWatch.stop(); }
+  else if (id === 'stop') { const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); if (liveWatch?.on) liveWatch.stop(); listenPaused = true; live?.stop(); gpt?.close(); send({ type: 'listen_cancel' }); voiceConfig(); }
   else if (id === 'new') {
     endIntro();
     freshSession('new'); menu();
@@ -2681,6 +3205,11 @@ async function onMenu(id, via) {
   else if (id === 'fishkey') voiceKeyLogin({ provider: 'fish' });
   else if (id === 'fishkey_remove') removeVoiceKey('fish');
   else if (id.startsWith('tts:')) setTts(id.slice(4));
+  else if (id.startsWith('kokorovoice:') && isKokoroVoice(id.slice(12))) {
+    config.kokoroVoice = id.slice(12); saveConfig();
+    if (tts().id === 'kokoro') { speech.setVoice(config.kokoroVoice); if (VOICE_ON()) speakLine('This is how I sound.'); }
+    panel();
+  }
   else if (id.startsWith('studiovoice:')) setStudioVoice(id.slice(12));
   else if (id === 'voicestudio_check') { await speech.checkLocal(); menu(); if (onboarding) obState(); }
   // Scheduled jobs, from the Abilities page's Routines tab. Remove is asked first in the panel's own words.
@@ -2822,6 +3351,11 @@ async function onMenu(id, via) {
     if (config.voice && !voiceReady()) return startVoiceDownload();
     say(config.voice ? `Voice is on. ${talkHow()} to talk to me.` : `Voice is off. You can still ask me from my ${TRAY} icon.`, 'happy');
   }
+  else if (id === 'livemode') {
+    config.liveMode = config.liveMode === false; if (config.liveMode === false) live?.stop();
+    saveConfig(); agentStale = true; voiceConfig(); menu(); panel();
+    say(config.liveMode !== false ? 'Live is on. I start while you talk, keep looking while I click, and follow if you change your mind.' : 'Live is off. I wait until you finish talking, as before.', 'happy');
+  }
 }
 
 // ---------- area snap (⌃⌥A) ----------
@@ -2865,6 +3399,9 @@ async function onHighlight(area) {
 }
 // Words said while the talk or highlight keys were held, maybe with an area circled with the highlight keys.
 async function onSpoken(text, area) {
+  if (addressOnly(text) || heardSelf(text, lastSpoken)) return;
+  const instant = !area?.file ? matchInstant(text, lastInstant) : null;
+  if (instant && await runInstant(instant)) return;
   if (!area?.file) return enqueue(text, { interrupt: true, image: takeSnap(), byVoice: true });
   try {
     await fitImage(area.file);
@@ -2969,7 +3506,7 @@ function obState() {
     look: config.look ?? DEFAULT_LOOK,
     size: sizeNow(),
     replies: VOICE_ON() ? 'voice' : 'text', // voice only when it can really speak: a service picked without its key yet shows as text
-    tts: tts().id, fishKey: hasVoiceKey('fish'), elevenlabsKey: hasVoiceKey('elevenlabs'), elevenVoice: config.elevenVoice || ELEVEN_DEFAULT_VOICE, googleClientId: config.googleClientId || '', googleEmail: config.googleEmail || null,
+    tts: tts().id, fishKey: hasVoiceKey('fish'), elevenlabsKey: hasVoiceKey('elevenlabs'), elevenVoice: config.elevenVoice || ELEVEN_DEFAULT_VOICE, kokoro: kokoroState(), googleClientId: config.googleClientId || '', googleEmail: config.googleEmail || null,
     studio: tts().local ? studioState() : null,
     // The "Your second brain" step: the one saved (its root, or null) and where the default one goes.
     brain: { root: migrateBrain(config.secondBrain)?.root || null, desktop: desktopBrainDir(HOME, BRAIN_NAME) },
@@ -3068,6 +3605,22 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'panel_open') { panelOpen = true; panelAt = Date.now(); logLine('panel_open', {}); send({ type: 'login_item' }); if (VOICE_OK) send({ type: 'voice_mics' }); Promise.all([refreshAuth(), signedIn.get('local') && syncLocal(), tts().local && speech.checkLocal(), refreshMeetings()]).catch(() => {}).finally(() => { panel(); refreshCatalogs(); }); refreshCodex(); }
   else if (m.type === 'diagnostics') { shellInfo?.(m); shellInfo = null; }
   else if (m.type === 'panel_closed') { panelOpen = false; logLine('panel_closed', { why: String(m.why ?? ''), ms: Date.now() - panelAt }); }
+  else if (m.type === 'panel_phone' && typeof m.action === 'string') {
+    // The Phone page: a bot token from @BotFather, on/off, a new pairing code, or forget it all.
+    (async () => {
+      let error = null;
+      try {
+        if (m.action === 'token') { await phone.setToken(m.token); config.phoneOn = true; saveConfig(); phone.stop(); phone.start(); }
+        else if (m.action === 'on') { config.phoneOn = true; saveConfig(); phone.start(); }
+        else if (m.action === 'off') { config.phoneOn = false; saveConfig(); phone.stop(); }
+        else if (m.action === 'unpair') await phone.unpair();
+        else if (m.action === 'forget') await phone.forget();
+      } catch (e) { error = String(e?.message ?? e); }
+      logLine('phone_setup', { action: m.action, ok: !error });
+      phoneSetupError = error;
+      panel();
+    })();
+  }
   else if (m.type === 'panel_key' && typeof m.provider === 'string' && typeof m.key === 'string') {
     const id = typeof m.kind === 'string' ? m.kind : m.provider;
     const label = PROVIDER_LABELS[m.provider] ?? m.provider;
@@ -3104,8 +3657,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     logLine('auto_listen', { turn: m.turn });
     send({ type: 'listen', wait: autoListenOn() ? listenSecs() : 8 });
   }
-  else if (m.type === 'reply_said') { if (!busy) { holdWake(false); saidPending = false; clearTimeout(saidCap); stir(); } }
-  else if (m.type === 'listen_cancel') { autoTurn = null; send({ type: 'listen_cancel' }); } // Esc while the mic is on
+  else if (m.type === 'reply_said') { if (!busy || (liveOn() && live?.on)) { holdWake(false); saidPending = false; clearTimeout(saidCap); stir(); } }
+  else if (m.type === 'listen_cancel') { autoTurn = null; listenPaused = true; live?.stop(); send({ type: 'listen_cancel' }); voiceConfig(); } // Esc while the mic is on
   // A link clicked on the research card: web and mail links only.
   else if (m.type === 'open_link') { const v = checkLink(m.url); if (v.level === SAFE) openUrl(String(m.url)); else console.error('open_link blocked:', v.reason); }
   else if (m.type === 'list_toggle') toggleItem(String(m.id)).catch((e) => console.error('list', e));
@@ -3133,7 +3686,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'secondbrain') onSecondBrain(m);
   else if (m.type === 'copy_problem') copyProblem(m.from).catch((e) => console.error('copy problem', e));
   // The shell's answers to what tools asked of it (Linux screenshots and copying).
-  else if (m.type === 'screenshot_done' || m.type === 'clipboard_done') shellAnswer(m);
+  else if (m.type === 'screenshot_done' || m.type === 'live_frame_done' || m.type === 'clipboard_done') shellAnswer(m);
   // A second launch with a flag (jarvis --talk and friends, bound to keys on Wayland); --summon and --panel the shell does itself.
   else if (m.type === 'cli') onCli(String(m.action ?? '')).catch((e) => console.error('cli', e));
   else if (m.type === 'login_item_status') onLoginStatus(m);
@@ -3149,6 +3702,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   if (busy) syncSession();
   agents.stopAll();
   mcp.dispose();
+  kokoroEngine().shutdown();
+  phone.stop(); phoneEars.stop(); presence.stop(); watchers.stop(); projectWatch.stop('all'); devServers.stopAll();
   closeSpare();
   Promise.race([flushWrites(), new Promise((r) => setTimeout(r, 3000))]).finally(() => process.exit(0));
 });
@@ -3179,6 +3734,8 @@ async function remindTick() {
   const firedAt = Date.now();
   firedReminders = [...firedReminders.filter((f) => firedAt - f.at < 3600_000), ...due.map((c) => ({ id: c.id, at: firedAt }))].slice(-20);
   menu(); showList({ flash: due[0].id, seconds: 6 });
+  // The phone hears it too, wherever they are.
+  if (phone.paired && config.phoneOn !== false) phone.send(due.map((c) => `⏰ ${c.text}`).join('\n')).catch(() => {});
   const list = due.map((c) => `- ${c.id}: ${c.text}${c.due ? ` (was due ${fmtWhen(c.due)})` : ''}${c.next ? ` [repeating reminder: already moved on to ${fmtWhen(c.next)}, nothing to mark done]` : c.kind === 'reminder' ? ' [plain reminder: already cleared, nothing to mark done]' : ''}${c.repeat && !c.next ? ` [repeats ${repeatLabel(c.repeat)}${c.missed ? '; the last time went by without being done' : ''}]` : ''}`).join('\n');
   if (signedIn.size && [...signedIn.values()].some(Boolean)) {
     enqueue(`(System, not ${userName}: these commitments are due now. Nudge ${userName} about them in one or two sentences, in character. Start with the [remind] tag, or [upset] if it's well overdue. If they answer "snooze", "in 10 minutes" or "move it to tomorrow", use snooze_reminder.)\n${list}`, { listenAfter: snoozeListenOn() });
@@ -3253,8 +3810,13 @@ scheduleJobs();
 
 // Duty Officer: every dutyMins, propose one task and ask Allow / Not now / Never this before any work.
 let dutyTimer = null, dutyProposing = false;
-const dutySnoozed = new Map(); // key → until ms
-function dutySnooze(key, ms = 6 * 3600_000) { dutySnoozed.set(key, Date.now() + ms); }
+// key → until ms. Kept in duty.json so a restart doesn't rerun what just ran.
+const DUTY_FILE = path.join(DATA_DIR, 'duty.json');
+const dutySnoozed = new Map(Object.entries(readJson(DUTY_FILE)?.snoozed ?? {}).filter(([, t]) => Number(t) > Date.now()).map(([k, t]) => [k, Number(t)]));
+function dutySnooze(key, ms = 6 * 3600_000) {
+  dutySnoozed.set(key, Date.now() + ms);
+  writeJson(DUTY_FILE, { version: 1, snoozed: Object.fromEntries(dutySnoozed) });
+}
 function dutySnoozeActive(key, now = Date.now()) {
   const until = dutySnoozed.get(key);
   if (until == null) return false;
@@ -3313,6 +3875,7 @@ async function dutyTick() {
       await trustRecord(kindPat, true);
     }
     logLine('duty', { action: 'allow', key: cand.key, kind: cand.kind });
+    dutySnooze(cand.key, dutyCooldown(cand));
     enqueue(dutyRunText(cand, { userName }));
   } finally {
     dutyProposing = false;
@@ -3403,7 +3966,17 @@ overlays();
 sendKeys();
 send({ type: 'login_item' });
 if (MAC) send({ type: 'notch_screen' });
+// Wayland: jarvis-hands keeps the desktop's remote-control permission here once the user allows it (wl_hands.py).
+function WL_ALLOWED() { return existsSync(path.join(DATA_DIR, 'wayland-remote.token')); } // hoisted: the panel asks before start-up ends
 logLine('start', { version: VERSION, platform: process.platform, ...(LINUX ? { session: SESSION } : {}), model: config.model });
+// Recall by meaning: index past conversations a few minutes after start, then every few hours, at low priority
+// (the model's process is niced and closes itself when idle). Failing here only means recall uses words.
+const indexRecall = () => indexAll(path.join(DATA_DIR, 'sessions'), { embedder: recallEmbedder(), indexFile: RECALL_INDEX(DATA_DIR) })
+  .then((left) => logLine('recall_indexed', { left }))
+  .catch((e) => logLine('recall_index_failed', { message: String(e?.message ?? e).slice(0, 200) }));
+setTimeout(indexRecall, 3 * 60_000).unref();
+
+setInterval(indexRecall, 4 * 3600_000).unref();
 // Windows 11: the tray icon is shown next to the clock once (wintray.mjs); after that, hiding it again is up to them.
 // Explorer adds its entry a moment after the icon appears, so it's looked for a few times.
 if (process.platform === 'win32' && process.env.JARVIS_EXE && !config.trayShown) {

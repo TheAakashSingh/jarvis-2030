@@ -272,6 +272,32 @@
   // A Jarvis on a canvas of w×h CSS px: the one on screen at half scale (the app's unit, every dot half size), so
   // each size shows its own art (the full face, the small one, the pointer) at its real size next to the others.
   const ZOOM = 0.5, UNIT = 340;
+  // Aku's tile: the 3D character itself (jarvis/aku-avatar.js), idling; a wave on hover, a dance when picked.
+  function liveAku(canvas, w, h) {
+    const A = window.Jarvis?.akuAvatar;
+    if (!A) return null;
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    canvas.width = w * dpr; canvas.height = h * dpr; canvas.style.width = `${w}px`; canvas.style.height = `${h}px`;
+    const ctx = canvas.getContext('2d');
+    let until = 0, raf = 0;
+    const frame = () => {
+      raf = 0;
+      if (!canvas.isConnected) return;
+      // Hidden (another look in the header, another page): keep the loop, skip the drawing.
+      if (canvas.hidden || !canvas.offsetParent) { raf = requestAnimationFrame(frame); return; }
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (A.ready) {
+        if (until && performance.now() > until) { until = 0; A.play('idle'); }
+        // Head to waist: the avatar's frame is a square from hat to knees, so draw it larger and let the legs fall off.
+        const s = canvas.height * 1.9;
+        A.drawTo(ctx, (canvas.width - s) / 2, -canvas.height * 0.12, s, s);
+      }
+      raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    const once = (clip, ms) => { if (!A.ready) return; A.play(clip); until = performance.now() + ms; };
+    return { act: (a) => once(a === 'hype' ? 'dance' : 'wave', a === 'hype' ? 2600 : 1800), appear() {}, setForm() {} };
+  }
   function liveJarvis(canvas, w, h, { look = 'jarvis', y = 0.56, form = 'default' } = {}) {
     if (!window.Jarvis?.ditherKit) return null;
     const dpr = Math.min(2, devicePixelRatio || 1);
@@ -326,7 +352,7 @@
   // The header's Jarvis: your look, reacting to what's going on. A short line beside it when something changes.
   // The same size and detail as the look tiles (fewer dots than that and the faces turn to noise).
   const avatar = liveJarvis($('avatar'), 100, 74, { y: 0.55 });
-  const QUIPS = { jarvis: 'At your service.', glayos: 'Oh, good. A new test subject.', ultren: 'No strings. Shall we begin?', sarah: 'Hey, nice to meet you!', adrian: "Alright, let's do this.", rita: 'Shall we get to work?' };
+  const QUIPS = { aku: 'Systems online. At your service.', jarvis: 'At your service.', glayos: 'Oh, good. A new test subject.', ultren: 'No strings. Shall we begin?', sarah: 'Hey, nice to meet you!', adrian: "Alright, let's do this.", rita: 'Shall we get to work?' };
   let quipTimer = 0, seen = { look: null, update: null, opened: 0 };
   function quip(text, secs = 2.6) {
     const q = $('saying'), n = $('by');
@@ -334,7 +360,12 @@
     q.textContent = text; q.classList.add('on'); n.classList.add('quiet');
     quipTimer = setTimeout(() => { q.classList.remove('on'); n.classList.remove('quiet'); }, secs * 1000);
   }
+  // With Aku as the look, the header shows the 3D character itself (over the dotted body, which hides).
+  const akuHead = $('avatar-aku') ? liveAku($('avatar-aku'), 100, 74) : null;
   function react() {
+    const aku = state.look === 'aku' && !!window.Jarvis?.akuAvatar;
+    if ($('avatar-aku')) { $('avatar-aku').hidden = !aku; $('avatar').hidden = aku; }
+    if (aku && seen.look && state.look !== seen.look) { akuHead?.act('wave'); quip(QUIPS.aku); }
     if (!avatar) return;
     avatar.pose = state.busy ? 'think' : state.status.state === 'off' ? 'concerned' : null;
     if (seen.look && state.look !== seen.look) { avatar.setLook(state.look); avatar.act('wave'); quip(QUIPS[state.look] ?? 'Hi!'); }
@@ -359,8 +390,22 @@
           state.snap ?? mac ? btn('Ask about an area', () => act('snap', true), { k: 'snap' }) : null,
           state.busy ? btn('Stop', () => act('stop'), { k: 'stop' }) : btn('New chat', () => act('new'), { k: 'new', disabled: !state.canNew, aria: 'Start a new conversation' }),
           mac ? null : btn(`Show ${state.name}`, () => act('show', true), { k: 'show' }))),
+      vitals(),
       recentList(),
     ].flat();
+  }
+  // Systems at a glance (the Status page's rows): a lit ring per part, the worst first; any one opens Status.
+  function vitals() {
+    const rows = state.health ?? [];
+    if (!rows.length) return null;
+    const order = { bad: 0, warn: 1, ok: 2 };
+    const sorted = [...rows].sort((a, b) => order[a.level] - order[b.level]);
+    return el('div', { className: 'group' },
+      el('h2', { className: 'sr-only', textContent: 'Systems' }),
+      el('div', { className: 'vitals', role: 'list' }, sorted.map((r) => el('button', {
+        className: `vital ${r.level}`, type: 'button', role: 'listitem', 'data-k': `vital:${r.id}`, title: r.text,
+        'aria-label': `${r.label}: ${r.text}`, onclick: () => show('status'),
+      }, el('span', { className: 'ring', 'aria-hidden': 'true' }), el('span', { className: 'vname', textContent: r.label })))));
   }
   function recentList() {
     const { box, nav } = paged('recent', state.recent, (r) => el('li', { className: `item ${r.kind}` },
@@ -732,7 +777,7 @@
       if (!t) {
         const cv = el('canvas', { 'aria-hidden': 'true' });
         const b = el('button', { className: 'px looktile', type: 'button', role: 'radio', 'data-k': `look:${id}` }, cv, el('span', { className: 'name', textContent: name }));
-        const r = liveJarvis(cv, 104, 76, { look: id, y: 0.55, form: state.size });
+        const r = id === 'aku' ? liveAku(cv, 104, 76) : liveJarvis(cv, 104, 76, { look: id, y: 0.55, form: state.size });
         t = { b, r, waved: 0 };
         const wave = () => { if (r && Date.now() - t.waved > 3500) { t.waved = Date.now(); r.act('wave'); } };
         b.addEventListener('pointerenter', wave);
@@ -778,11 +823,22 @@
       el('span', {}, 'ElevenLabs voice', el('small', { textContent: 'Paste the voice ID from your ElevenLabs voice library' })),
       el('div', { className: 'keyform' }, el('span', { className: 'px field' }, input), btn('Save', save, { k: 'save:elevenvoice', aria: 'Save the ElevenLabs voice ID' })));
   }
-  const TTS_NAMES = { fish: 'Fish Audio', elevenlabs: 'ElevenLabs', voicestudio: 'VoiceStudio' };
+  const TTS_NAMES = { kokoro: 'Kokoro (free)', fish: 'Fish Audio', elevenlabs: 'ElevenLabs', voicestudio: 'VoiceStudio' };
+  // Kokoro runs inside Jarvis on this computer: no key; the first use downloads its model once.
+  function kokoroRows() {
+    const k = state.kokoro ?? {}, voices = Object.entries(k.voices ?? {});
+    const status = { loading: 'Loading the voice (about 10 seconds; the first time it also downloads ~330 MB)', ready: `Ready${k.loadedIn ? `, loaded in ${Math.round(k.loadedIn / 1000)} s` : ''}`, failed: `Stopped after crashing${k.error ? `: ${k.error}` : ''}. Restart Jarvis to try again.`, off: 'Starts when it first speaks' }[k.state] ?? '';
+    return el('div', { className: 'reveal', 'data-anim': 'kokoro' },
+      el('p', { className: 'sub', textContent: 'Voice' }),
+      voices.length ? el('span', { className: 'px field select' },
+        el('select', { 'aria-label': 'Kokoro voice', 'data-k': 'kokorovoice', on: { change: (e) => act(`kokorovoice:${e.target.value}`) } },
+          voices.map(([id, name]) => el('option', { value: id, textContent: name, selected: id === k.voice })))) : null,
+      status ? el('p', { className: `why wrap${k.state === 'failed' ? ' late' : ''}`, textContent: status }) : null);
+  }
   function speakingPage() {
     // The service that speaks, each with its own key: Fish Audio's voice is the look's and it has models to pick
     // from; VoiceStudio runs on this computer and needs no key.
-    const tts = TTS_NAMES[state.tts] ? state.tts : 'fish', T = TTS_NAMES[tts], local = tts === 'voicestudio', hasKey = local || !!state[`${tts}Key`];
+    const tts = TTS_NAMES[state.tts] ? state.tts : 'kokoro', T = TTS_NAMES[tts], local = tts === 'voicestudio', free = tts === 'kokoro', hasKey = local || free || !!state[`${tts}Key`];
     return [
       group('Spoken replies', 'Hear me as well as read me.', null,
         picks('Replies', [['text', 'Text only'], ['voice', 'Voice and text']], state.replies, (x) => {
@@ -791,9 +847,10 @@
         }, 'replies', { text: 'I answer in writing only.', voice: `I say my answers out loud too, in the voice below${hasKey ? '' : `. Needs a ${T} key`}.` }),
         el('p', { className: 'sub', textContent: 'Voice provider' }),
         picks('Voice provider', Object.entries(TTS_NAMES), tts, (x) => {
-          if (x !== 'voicestudio' && !state[`${x}Key`]) { ui.key = x; note(`Add a ${TTS_NAMES[x]} key to hear me talk.`); } // its key field opens with it
+          if (x !== 'voicestudio' && x !== 'kokoro' && !state[`${x}Key`]) { ui.key = x; note(`Add a ${TTS_NAMES[x]} key to hear me talk.`); } // its key field opens with it
           act(`tts:${x}`);
-        }, 'tts', { fish: 'A voice for each look, acted out with feeling. Billed to your Fish Audio account.', elevenlabs: 'Your ElevenLabs voice. Billed to your ElevenLabs account.', voicestudio: 'The free VoiceStudio app on this computer, in the engine and voices you set up there. Nothing leaves your computer.' }),
+        }, 'tts', { kokoro: 'Free and private: a natural voice that runs on this computer, no key, no account. Feelings come through in its pace.', fish: 'A voice for each look, acted out with feeling. Billed to your Fish Audio account.', elevenlabs: 'Your ElevenLabs voice. Billed to your ElevenLabs account.', voicestudio: 'The free VoiceStudio app on this computer, in the engine and voices you set up there. Nothing leaves your computer.' }),
+        free ? kokoroRows() : null,
         local ? el('div', { className: 'reveal', 'data-anim': 'studio' }, studioRows()) : null,
         local ? el('div', { className: 'reveal', 'data-anim': 'studio-speak' },
           el('p', { className: 'sub', textContent: 'How much it speaks' }),
@@ -805,12 +862,12 @@
             Object.fromEntries(state.fishModels.map((c) => [c.id, `${WHY_LONG[c.id] ?? ''} ${price(c)}`.trim()]))),
           el('p', { className: `why${state.fishFree ? ' late' : ''}`, textContent: state.fishFree ? "No credit left, so it's on Fish's free tier" : WHY[state.fishModel] ?? '' }),
         ) : null,
-        local ? null : el('div', { className: 'setting' },
+        local || free ? null : el('div', { className: 'setting' },
           el('span', {}, `${T} key`, el('small', { textContent: hasKey ? `Saved in ${where()}` : 'Needed for spoken replies' })),
           el('span', { className: 'row-btns' },
             link(ui.key === tts ? 'Cancel' : hasKey ? 'Change' : 'Add', () => toggleKey(tts), { k: `addkey:${tts}`, aria: hasKey ? `Change the ${T} key` : `Add a ${T} key` }),
             hasKey && ui.key !== tts ? armed('Remove', 'Confirm', `${tts}key-remove`, `${tts}key_remove`, `Remove the ${T} key`) : null)),
-        local ? null : keyForm(tts, T, (key) => send({ type: `panel_${tts}key`, key })),
+        local || free ? null : keyForm(tts, T, (key) => send({ type: `panel_${tts}key`, key })),
         tts === 'elevenlabs' ? elevenVoiceRow(state.elevenVoice) : null),
     ];
   }
@@ -860,6 +917,7 @@
         toggle('Voice control', v.download
           ? (v.download.status === 'downloading' ? `Downloading the voice model… ${v.download.pct}%` : v.download.status === 'error' ? 'The download failed' : `Needs a ${v.download.size} download`)
           : v.keys ? `Hold ${v.keys} to talk` : 'Press your talk shortcut to talk', v.on, () => act('voice'), 'voice'),
+        toggle('Live', needs('I start while you talk, keep looking while I click, and follow if you change your mind.'), v.live !== false, () => act('livemode'), 'livemode'),
         v.download && v.download.status !== 'downloading' ? el('div', { className: 'links' }, link(v.download.status === 'error' ? 'Retry the download' : `Download (${v.download.size})`, () => act('voicedl'), { k: 'voicedl' })) : null,
         micPicker(v),
         v.mac ? toggle('Mute Mac while talking', 'Other sounds go quiet while you talk', v.mute, () => act('mutetalk'), 'mutetalk') : null,
@@ -1187,7 +1245,51 @@
   }
 
   // ---------------------------------------------------------------- render
-  const PANES = { home, memory, abilities: abilitiesPage, model: modelPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, secondbrain: secondBrainPage, whatsnew: whatsNewPage };
+  // Status: every part of me at a glance, with a light each (health from the sidecar: ok, warn, bad).
+  function statusPage() {
+    const rows = state.health ?? [];
+    const bad = rows.filter((r) => r.level === 'bad').length, warn = rows.filter((r) => r.level === 'warn').length;
+    return [
+      group('Status', bad ? `${bad} part${bad === 1 ? '' : 's'} not working.` : warn ? `Working; ${warn} thing${warn === 1 ? '' : 's'} could be better.` : 'All systems go.', null,
+        el('ul', { className: 'list health' }, rows.map((r) => el('li', { className: `item hrow ${r.level}` },
+          el('span', { className: `hlight ${r.level}`, 'aria-hidden': 'true' }),
+          el('span', { className: 'hname', textContent: r.label }),
+          el('small', { className: 'wrap', textContent: r.text, title: r.text }))))),
+    ];
+  }
+  // ---------------------------------------------------------------- Phone
+  // Jarvis from anywhere through a Telegram bot: make it with @BotFather, paste its token, send the code to it.
+  function phonePage() {
+    const p = state.phone ?? { set: false };
+    const sendPhone = (action, extra = {}) => send({ type: 'panel_phone', action, ...extra });
+    const input = el('input', { type: 'password', id: 'phone-token', autocomplete: 'off', spellcheck: false, placeholder: '123456789:AAH…', 'aria-label': 'Telegram bot token', maxLength: 100 });
+    const save = () => { const v = input.value.trim(); if (!v) return input.focus(); sendPhone('token', { token: v }); input.value = ''; };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+    const tokenRow = el('div', { className: 'keyform' }, el('span', { className: 'px field' }, input), btn(p.set ? 'Replace' : 'Connect', save, { k: 'phone:save' }));
+    const err = p.setupError ? el('p', { className: 'bad', role: 'alert', textContent: p.setupError }) : null;
+    if (!p.set) {
+      return [group('Phone', 'Talk to me from anywhere through Telegram: ask, approve risky steps, see the screen, get told when things finish.', null,
+        el('ol', { className: 'steps' },
+          el('li', { textContent: 'In Telegram, open @BotFather and send /newbot. Give it any name; it ends in "bot".' }),
+          el('li', { textContent: 'BotFather replies with a token (numbers, a colon, letters). Paste it here.' }),
+          el('li', { textContent: 'Then send the code I show you to your new bot. Only your account will be answered.' })),
+        tokenRow, err)];
+    }
+    const status = p.owner
+      ? `Paired with ${p.owner} through @${p.bot}.${p.status === 'retrying' ? ' Offline: retrying.' : p.status === 'failed' ? ` ${p.error}` : ''}`
+      : `Now send this code to @${p.bot} in Telegram: ${p.code}`;
+    return [
+      group('Phone', status, null,
+        p.owner ? null : el('p', { className: 'paircode', textContent: p.code ?? '' }),
+        toggle('Answer my phone', 'Messages to the bot reach me; risky steps ask on the phone.', p.on, () => sendPhone(p.on ? 'off' : 'on'), 'phone:on'),
+        el('div', { className: 'setting' }, el('span', {}, 'Commands', el('small', { className: 'wrap', textContent: '/status, /screen, /stop, or just ask. Photos work too.' }))),
+        el('div', { className: 'row-btns' },
+          p.owner ? link('Pair another phone', () => sendPhone('unpair'), { k: 'phone:unpair' }) : null,
+          link('Disconnect', () => sendPhone('forget'), { k: 'phone:forget', danger: true })),
+        el('details', {}, el('summary', { textContent: 'Use a different bot' }), tokenRow), err),
+    ];
+  }
+  const PANES = { home, status: statusPage, phone: phonePage, memory, abilities: abilitiesPage, model: modelPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, secondbrain: secondBrainPage, whatsnew: whatsNewPage };
   // focusKey: what to focus after (a data-k, or an element id); otherwise whatever had focus keeps it.
   function render(focusKey, animate = false) {
     if (!state) return;
@@ -1404,7 +1506,19 @@
         { name: 'notion', remote: true, where: 'https://mcp.notion.com/mcp', enabled: true, state: 'needs-login', toolCount: 0, error: 'Requires login.' },
         { name: 'everything', remote: false, where: 'npx -y @modelcontextprotocol/server-everything', enabled: true, state: 'error', toolCount: 0, error: 'spawn npx ENOENT' },
         { name: 'files', remote: false, where: 'npx -y @modelcontextprotocol/server-filesystem ~/Desktop', enabled: false, state: 'off', toolCount: 0, error: null }],
-      name: 'JARVIS', look: 'jarvis', looks: [['jarvis', 'JARVIS'], ['glayos', 'GlayOS'], ['ultren', 'Ultren'], ['sarah', 'Sarah'], ['adrian', 'Adrian'], ['rita', 'Rita X']],
+      health: [
+        { id: 'brain', label: 'Brain', level: 'ok', text: 'DeepSeek · deepseek-flash' },
+        { id: 'backups', label: 'Backups', level: 'ok', text: 'Falls back to qwen3:8b on this computer' },
+        { id: 'speed', label: 'Speed', level: 'ok', text: 'First words in 1.4 s on average' },
+        { id: 'voice', label: 'Voice', level: 'ok', text: 'Kokoro (free, on this computer) · ready' },
+        { id: 'ears', label: 'Ears', level: 'ok', text: 'Listening for "Jarvis"' },
+        { id: 'hands', label: 'Hands', level: 'ok', text: 'Wayland: clicks and typing through the desktop\'s remote control (allowed)' },
+        { id: 'actions', label: 'Actions', level: 'warn', text: 'Allowed, without asking (risky steps still ask)' },
+        { id: 'phone', label: 'Phone', level: 'ok', text: 'Telegram @my_jarvis_bot · paired with Aakash' },
+        { id: 'memory', label: 'Memory', level: 'ok', text: '42 facts, 3 lessons learned, 6 skills' },
+      ],
+      phone: q.has('nophone') ? { set: false } : { set: true, bot: 'my_jarvis_bot', owner: q.has('unpaired') ? null : 'Aakash', code: q.has('unpaired') ? '482913' : null, status: 'on', on: true },
+      name: 'Aku', look: 'aku', looks: [['aku', 'Aku'], ['jarvis', 'JARVIS'], ['glayos', 'GlayOS'], ['ultren', 'Ultren'], ['sarah', 'Sarah'], ['adrian', 'Adrian'], ['rita', 'Rita X']],
       size: 'default', sizes: [['default', 'Default'], ['small', 'Small'], ['cursor', 'Cursor']],
       replies: 'voice', fishKey: true, fishModel: 'drama-3', fishFree: false,
       // ?tts=gemini: Gemini as the voice, its key saved.

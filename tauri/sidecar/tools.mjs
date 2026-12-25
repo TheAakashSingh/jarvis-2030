@@ -13,7 +13,15 @@ import { allows as trustAllows, isAlwaysAsk, record as trustRecord } from './tru
 import { CARDS, DrawArgs, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, resolveTargets, wholeLines } from './draw.mjs';
 import { plain } from './intro.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
-import { addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
+import { DIR as DATA_DIR, addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
+import { RECALL_INDEX, createEmbedder, semanticRecall } from './semantic.mjs';
+import { describe as describeWatcher } from './watchers.mjs';
+import { createMoreTools } from './moretools.mjs';
+// One meaning model for recall, shared by every agent and the background indexing (sidekick.mjs).
+let embedderOne = null;
+export const recallEmbedder = () => (embedderOne ??= createEmbedder({ cacheDir: path.join(DATA_DIR, 'models', 'embed') }));
+import { detectProjects, failureTail, findProjectDir, summarizeTests } from './devproject.mjs';
+import { SYSTEM_ACTIONS, batteryWords, bluetoothWords, connectionsWords, findDevice, mprisPlayers, systemPlan, volumeWords } from './linuxsys.mjs';
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
@@ -21,7 +29,7 @@ import { createLiveWatch, lookingText } from './livewatch.mjs';
 
 /** Tools slow enough to want a spoken beat first ("One sec."). In a Live call they also don't block it: she says the
  *  beat and stays free. */
-export const SLOW_TOOLS = new Set(['web_search', 'web_fetch', 'see_photo', 'take_screenshot', 'read_window', 'act_in_app', 'run_command', 'search_files', 'list_windows', 'watch_screen']);
+export const SLOW_TOOLS = new Set(['run_tests', 'web_search', 'web_fetch', 'see_photo', 'take_screenshot', 'read_window', 'act_in_app', 'run_command', 'search_files', 'list_windows', 'watch_screen']);
 
 const HOME = os.homedir();
 export const expand = (p) => path.resolve(String(p).replace(/^~(?=$|\/|\\)/, HOME));
@@ -257,7 +265,7 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Jarvis isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, rememberAllow = true, jobs = null, skills = null, trust = true }) {
+export function createTools({ allowActions, ui, ask, openUrl, phone = () => null, watchers = () => null, more = () => null, timeline = () => null, privacy = () => false, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Jarvis isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, rememberAllow = true, jobs = null, skills = null, trust = true, liveFrame = () => null }) {
   // Relative paths (and run_command) start in workdir: ~/Jarvis for the chat, its own folder for an agent.
   // fileDir: where the file tools' relative paths and run_command start instead, when set (the chat's second brain,
   // secondbrain.mjs), so `grep x _context/…` finds the same notes read_file does. Its read-only folders still hold.
@@ -280,6 +288,10 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
   // look gives the same again.
   const beforeRunning = (msg) => Object.assign(new Error(msg), { ranNothing: true });
   async function shotPoint(x, y) {
+    if (lastShot?.used) {
+      const live = liveFrame();
+      if (live?.data) mapLiveShot(live);
+    }
     const problem = shotProblem(lastShot, turn);
     if (problem) throw lastShot?.unmapped ? new Error(problem) : beforeRunning(problem);
     if (lastShot.win != null) {
@@ -287,6 +299,14 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
       if (!sameBounds(now?.window?.bounds, lastShot.bounds)) throw beforeRunning('That window moved or closed since the screenshot. Take a new screenshot first.');
     }
     return toScreen(lastShot, x, y);
+  }
+  // A live frame is already a screenshot: map its pixels so click_at can use the picture the model just saw.
+  function mapLiveShot(live) {
+    const [iw, ih] = Array.isArray(live?.pixels) ? live.pixels : [];
+    const b = Array.isArray(live?.bounds) && live.bounds.length === 4 ? live.bounds : null;
+    const scale = pointScale();
+    if (iw && ih && b) lastShot = { ...shotMap(b, iw, ih, scale), bounds: b, win: null, turn };
+    return lastShot;
   }
   // The control that read_window listed at this id, wherever it is now.
   async function liveControls(spec) {
@@ -381,6 +401,17 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
   // target: "screen", "front" (the window you're working in), an app name ("browser", "Safari", "Figma"),
   // or "window:<id>" from list_windows. Apps that are open but hidden or minimised are brought forward.
   async function screenshot({ target = 'screen' } = {}, ctx) {
+    if (privacy()) throw new Error(`Privacy is on: I don't look at the screen until ${userName} turns it off.`);
+    const t0 = String(target || 'screen').trim();
+    const live = liveFrame();
+    if (live?.data && (t0 === 'screen' || t0 === 'front' || liveWatch.on)) {
+      if (liveWatch.on) liveWatch.notedLook();
+      mapLiveShot(live);
+      const [iw, ih] = Array.isArray(live.pixels) ? live.pixels : [];
+      const dims = iw && ih && lastShot && !lastShot.unmapped ? shotUnits(iw, ih, lastShot.scale, 'draw or click_at') : '';
+      const text = (liveWatch.on || live.live ? lookingText(liveWatch.target || t0, { withFrame: true }) : 'Live look at the desktop.') + dims;
+      return { content: [{ type: 'text', text }, { type: 'image', mediaType: live.mediaType || 'image/jpeg', data: live.data }] };
+    }
     const file = path.join(os.tmpdir(), `sidekick-${Date.now()}.jpg`);
     // Windows without the helper (or when it fails on the whole screen): PowerShell's screenshot below.
     const viaHands = process.platform === 'darwin' || (process.platform === 'win32' && HANDS);
@@ -672,6 +703,10 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
       // The screenshot is checked once per segment (not for every point of a traced outline).
       async pixel(x, y) {
         if (!shotOk) {
+          if (lastShot?.used) {
+            const live = liveFrame();
+            if (live?.data) mapLiveShot(live);
+          }
           const problem = shotProblem(lastShot, turn);
           if (problem) throw new Error(problem);
           if (lastShot.win != null) {
@@ -915,10 +950,10 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
           steps: z.array(z.object({
             // read_window and take_screenshot aren't steps (the result already shows the window), but models put them
             // in anyway; they're dropped instead of failing the whole call.
-            do: z.enum(['click_text', 'fill', 'choose', 'scroll', 'set', 'focus', 'click', 'type', 'key', 'click_at', 'wait', 'read_window', 'take_screenshot', 'screenshot']),
+            do: z.enum(['click_text', 'fill', 'choose', 'scroll', 'set', 'focus', 'click', 'type', 'key', 'click_at', 'drag', 'wait', 'read_window', 'take_screenshot', 'screenshot']),
             id: z.number().int().optional(), field: z.string().optional(), text: z.string().optional(), option: z.string().optional(), near: z.string().optional(),
             key: z.string().optional(), direction: z.enum(['down', 'up', 'left', 'right']).optional(), amount: z.number().int().optional(), to_end: z.boolean().optional(),
-            x: z.number().optional(), y: z.number().optional(), seconds: z.number().optional(),
+            x: z.number().optional(), y: z.number().optional(), x2: z.number().optional(), y2: z.number().optional(), seconds: z.number().optional(),
           })).min(1).max(40),
         }),
         executionMode: 'sequential',
@@ -947,6 +982,11 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
           const mapped = [];
           for (const [i, s] of steps.entries()) {
             if (s.do === 'click_at' && s.x != null && s.y != null) { const [x, y] = await shotPoint(s.x, s.y); mapped.push({ ...s, x, y, global: true }); }
+            else if (s.do === 'drag' && s.x != null && s.y != null && s.x2 != null && s.y2 != null) {
+              const [x, y] = await shotPoint(s.x, s.y);
+              const [x2, y2] = await shotPoint(s.x2, s.y2);
+              mapped.push({ ...s, x, y, x2, y2, global: true });
+            }
             else if (live && i < upTo && s.id != null) { const c = live(s.id); mapped.push({ ...s, id: c.id, label: c.label }); }
             else mapped.push(s);
           }
@@ -999,13 +1039,15 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
             const note = (res.done ?? []).some((d) => /couldn't confirm the field took it/.test(d))
               ? `\nNot confirmed: the typed text couldn't be read back, so it may not be there. ${lookHint} and check the text is in the field (or posted, with the box cleared) before telling the user it was done, sent or replied; if it isn't, say so.` : '';
             let body;
-            if (!res.controls) body = `In ${res.window.app}: ${res.done.join(', ')}.${note}`;
+            const done = (res.done ?? []).map((d) => (typeof d === 'string' ? d : d?.do || d?.text || '')).filter(Boolean);
+            if (!res.controls) body = `In ${res.window.app}: ${done.join(', ')}.${note}`;
             else {
               lastRead = { win: res.window.id, app: res.window.app, controls: res.controls, turn };
-              body = `In ${res.window.app}: ${res.done.join(', ')}.${note}\nNow showing: ${res.window.title || res.window.app}\n${controlList(res.controls, res.texts)}`;
+              body = `In ${res.window.app}: ${done.join(', ')}.${note}\nNow showing: ${res.window.title || res.window.app}\n${controlList(res.controls, res.texts)}`;
             }
             // Live watch: the controls after the act are already a fresh look; mark it so the next step is current.
             if (liveWatch.on) liveWatch.notedLook();
+            if (liveWatch.on || liveFrame()?.data) body += '\nLook again with take_screenshot (the newest live frame) before the next click.';
             return body;
           }
         },
@@ -1081,6 +1123,7 @@ A drawing stays until the user clears it or the window changes; your next drawin
         const writePat = `write_file:${path.dirname(homeRel)}`;
         if (v.level === ASK && !(await confirm(v.reason, ctx, { pattern: writePat, risky: isAlwaysAsk(v.reason) }))) throw new Error(`${userName} said no, so I didn't write ${p}.`);
         await fs.mkdir(path.dirname(f), { recursive: true });
+        await timeline()?.beforeWrite(f).catch(() => {}); // kept, so the timeline can undo it
         await fs.writeFile(f, content);
         return `Wrote ${content.length} characters to ${f}.`;
       },
@@ -1175,6 +1218,158 @@ A drawing stays until the user clears it or the window changes; your next drawin
       name: 'forget_fact', description: 'Delete a saved fact that is wrong or that the user asks you to forget. Ids are in the memory section of the <live-state> block.',
       parameters: z.object({ id: z.string() }),
       execute: async ({ id }) => { const f = await forgetFact(id); if (!f) throw new Error(`No fact with id ${id}.`); return `Forgot: ${f.text}`; },
+    },
+    ...(LINUX ? [{
+      name: 'system',
+      description: `Control this Linux computer directly, faster and safer than run_command: volume and mic, media playback (any player: Spotify, browser, VLC), Wi-Fi, Bluetooth, screen brightness, battery, lock, sleep, desktop notifications. Use it whenever ${userName} asks for one of these ("turn it up", "pause the music", "is Bluetooth on", "dim the screen", "how much battery"). Reading status and harmless changes run at once; turning radios off, locking and sleep ask first. Wi-Fi only joins saved networks.`,
+      parameters: z.object({
+        action: z.enum(SYSTEM_ACTIONS),
+        value: z.union([z.number(), z.string()]).optional().describe('A percent for volume_set/up/down and brightness_set; a network name for wifi_connect; a device name or address for bluetooth_connect/disconnect; the message for notify'),
+      }),
+      execute: async ({ action, value }, ctx) => {
+        const backlight = await fs.readdir('/sys/class/backlight').then((d) => d[0] ?? null).catch(() => null);
+        const maxBrightness = backlight ? Number(await fs.readFile(`/sys/class/backlight/${backlight}/max_brightness`, 'utf8').catch(() => 0)) || null : null;
+        const plan = systemPlan(action, value, { backlight, maxBrightness });
+        if (plan.error) throw new Error(plan.error);
+        if (plan.level !== 'read' && !allowActions()) throw new Error(actionsOff);
+        if (plan.level === 'ask' && !(await confirm(`Jarvis wants to ${plan.what}.`, ctx, { pattern: `system:${action}` }))) throw new Error(`${userName} said no, so I didn't ${plan.what}.`);
+        const step = async ([bin, ...args]) => {
+          const r = await run(bin, args, { timeout: 15_000 });
+          if (r.err) throw new Error(`${bin} failed: ${(r.stderr || r.err.message).trim().slice(0, 300)}`);
+          return r.stdout.trim();
+        };
+        // Media: MPRIS over D-Bus, to the first player that answers (playerctl isn't installed everywhere).
+        if (plan.mpris !== undefined) {
+          const names = mprisPlayers(await step(['gdbus', 'call', '--session', '--dest', 'org.freedesktop.DBus', '--object-path', '/org/freedesktop/DBus', '--method', 'org.freedesktop.DBus.ListNames']));
+          if (!names.length) return 'No media player is running.';
+          const out = [];
+          for (const n of names) {
+            const get = (prop) => step(['gdbus', 'call', '--session', '--dest', n, '--object-path', '/org/mpris/MediaPlayer2', '--method', 'org.freedesktop.DBus.Properties.Get', 'org.mpris.MediaPlayer2.Player', prop]).catch(() => '');
+            if (plan.mpris) { await step(['gdbus', 'call', '--session', '--dest', n, '--object-path', '/org/mpris/MediaPlayer2', '--method', `org.mpris.MediaPlayer2.Player.${plan.mpris}`]); }
+            const status = (await get('PlaybackStatus')).match(/'(\w+)'/)?.[1] ?? '?';
+            const meta = await get('Metadata');
+            const title = meta.match(/'xesam:title': <'([^']*)'>/)?.[1], artist = meta.match(/'xesam:artist': <\['([^']*)'/)?.[1];
+            out.push(`${n.replace('org.mpris.MediaPlayer2.', '')}: ${status}${title ? ` — ${title}${artist ? ` by ${artist}` : ''}` : ''}`);
+            if (plan.mpris) break; // one player is enough for play/pause/next
+          }
+          return out.join('\n');
+        }
+        if (plan.device) {
+          const d = findDevice(await step(['bluetoothctl', 'devices']), plan.device);
+          if (!d) throw new Error(`No paired Bluetooth device matches "${plan.device}". Pair it in Settings first.`);
+          return `${plan.verb === 'connect' ? 'Connected' : 'Disconnected'} ${d.name}: ${(await step(['bluetoothctl', plan.verb, d.mac])).split('\n').pop()}`;
+        }
+        const outs = [];
+        for (const st of plan.steps) outs.push(await step(st));
+        const last = outs.at(-1) ?? '';
+        if (action.startsWith('volume') || action === 'mute' || action === 'unmute') return `Volume: ${volumeWords(last)}`;
+        if (action.startsWith('mic')) return `Microphone: ${volumeWords(last)}`;
+        if (action === 'battery') return `Battery: ${batteryWords(last)}`;
+        if (plan.brightness) return `Brightness: ${Math.round((Number(last) / (maxBrightness || 1)) * 100)}%`;
+        if (action === 'status') return [`Volume: ${volumeWords(outs[0])}`, `Wi-Fi radio: ${outs[1]}`, `Connected: ${connectionsWords(outs[2])}`, `Bluetooth: ${bluetoothWords(outs[3])}`].join('\n');
+        if (action === 'bluetooth_status') return `Bluetooth: ${bluetoothWords(outs[0], outs[1])}`;
+        return plan.all ? outs.filter(Boolean).join('\n') : `Done: ${plan.what}.${last ? `\n${last}` : ''}`;
+      },
+    }] : []),
+    {
+      name: 'run_tests',
+      description: `Run a code project's own tests and get a short verdict: passed/failed counts, the failing tests, the end of the output, and the git branch. It finds the project (a path, or a name in ~/Desktop/mine, ~/Desktop, ~/projects, ~/code, ~/src, the second brain's projects) and how it's tested (npm/pnpm/yarn/bun, cargo, pytest, go, deno, make), also in subfolders of a monorepo. Use it for "run the tests", "is X passing", and after every fix to prove it. Several test suites in one repo: name the subfolder in which (e.g. "tauri/sidecar").`,
+      parameters: z.object({
+        project: z.string().describe('A folder path, or a project name like "jarvis-2030"'),
+        which: z.string().optional().describe('For a repo with several test suites: part of the subfolder path or package name'),
+      }),
+      timeoutMs: 20 * 60_000,
+      execute: async ({ project, which }, ctx) => {
+        if (!allowActions()) throw new Error(actionsOff);
+        const roots = [fileDir() && path.join(fileDir(), 'projects'), path.join(HOME, 'Desktop', 'mine'), path.join(HOME, 'Desktop'), path.join(HOME, 'projects'), path.join(HOME, 'code'), path.join(HOME, 'src'), path.join(HOME, 'dev'), HOME].filter(Boolean);
+        const dir = findProjectDir(/^~|^[\\/]|^[a-z]:[\\/]/i.test(project) ? expand(project) : project, roots);
+        if (!dir) throw new Error(`Couldn't find a project called "${project}". Give its folder path.`);
+        const all = detectProjects(dir);
+        if (!all.length) throw new Error(`No tests found in ${dir} (looked for package.json test scripts, Cargo.toml, pytest, go.mod, deno.json and a Makefile test target, three folders deep).`);
+        const w = String(which ?? '').toLowerCase();
+        const pick = w ? all.find((p) => path.relative(dir, p.dir).toLowerCase().includes(w) || p.name.toLowerCase().includes(w)) : all[0];
+        if (!pick) throw new Error(`No test suite in ${dir} matches "${which}". There are: ${all.map((p) => path.relative(dir, p.dir) || '.').join(', ')}.`);
+        const cmd = pick.test.join(' ');
+        if (!(await confirm(`Run the tests in ${path.relative(HOME, pick.dir) || pick.dir} (\`${cmd}\`)? They run the project's own code.`, ctx, { pattern: `run_tests:${pick.dir}` }))) throw new Error(`${userName} said no, so the tests didn't run.`);
+        const git = await run('git', ['-C', pick.dir, 'status', '--short', '--branch'], { timeout: 10_000 });
+        const branch = git.err ? null : git.stdout.split('\n')[0].replace(/^## /, ''), dirty = git.err ? 0 : git.stdout.split('\n').slice(1).filter(Boolean).length;
+        const t0 = Date.now();
+        const [bin, ...args] = pick.test;
+        // Below the apps in front (nice), without colour codes, as CI would.
+        const r = await run(LINUX || process.platform === 'darwin' ? 'nice' : bin, LINUX || process.platform === 'darwin' ? ['-n', '5', bin, ...args] : args, { cwd: pick.dir, timeout: 15 * 60_000, env: { ...process.env, CI: '1', FORCE_COLOR: '0', NO_COLOR: '1' } });
+        const out = `${r.stdout}\n${r.stderr}`;
+        const code = r.err ? (typeof r.err.code === 'number' ? r.err.code : 1) : 0;
+        if (r.err?.killed) return `Tests in ${pick.dir} timed out after 15 minutes (\`${cmd}\`).\n${failureTail(out, 3000)}`;
+        if (r.err?.code === 'ENOENT') throw new Error(`\`${bin}\` isn't installed, so the ${pick.kind} tests can't run.`);
+        const s = summarizeTests(out, code);
+        const others = all.filter((p) => p !== pick).map((p) => path.relative(dir, p.dir) || '.');
+        return [
+          `${s.verdict.toUpperCase()}: ${s.summary} — ${pick.name} (${pick.kind}) in ${pick.dir}, \`${cmd}\`, ${Math.round((Date.now() - t0) / 1000)} s.`,
+          branch ? `Git: ${branch}${dirty ? `, ${dirty} changed file${dirty === 1 ? '' : 's'}` : ', clean'}.` : 'Not a git repository.',
+          s.failures.length ? `Failing: ${s.failures.join('; ')}` : '',
+          others.length ? `Other test suites here (which=…): ${others.join(', ')}` : '',
+          s.verdict === 'passed' ? '' : `Output (end):\n${failureTail(out)}`,
+        ].filter(Boolean).join('\n');
+      },
+    },
+    {
+      name: 'watch_for',
+      description: `Keep an eye on something and tell ${userName} once it happens ("tell me when the build finishes", "let me know when this page says In stock", "warn me when the battery is low", "tell me when the server is up"). You're told when it fires and pass it on: out loud when they're here, on their phone when they're away. kind: process (target: its name, e.g. "cargo build" or "npm"; when: stops | starts), url (target: the address; when: changes | contains | gone, value: the text), battery (when: below | above, value: percent), disk (target: a folder, value: free GB to fall below), file (target: a path; when: changes | appears | gone), port (target: a port on this computer, e.g. 3000; when: up | down). message: what to tell them when it fires. Fires once; lasts up to a week.`,
+      parameters: z.object({
+        kind: z.enum(['process', 'url', 'battery', 'disk', 'file', 'port']), target: z.string().optional(),
+        when: z.string().optional(), value: z.union([z.string(), z.number()]).optional(), message: z.string().optional(),
+      }),
+      execute: async ({ kind, target, when, value, message }) => {
+        const w = watchers();
+        if (!w) return "Watchers aren't available here.";
+        if (kind === 'url') {
+          const v = await checkFetch(String(target ?? ''));
+          if (v.level === BLOCK) return `I won't watch that address: ${v.reason}`;
+        }
+        if (kind === 'file' || kind === 'disk') {
+          target = target ? expand(String(target)) : target;
+          if (target && checkRead(target, os.homedir()).level === BLOCK) return `I won't watch ${target}: it holds private data.`;
+        }
+        if (kind === 'port') {
+          const t = String(target ?? '').trim();
+          if (!/^(?:(?:localhost|127\.0\.0\.1):)?\d{2,5}$/.test(t)) return 'I only watch ports on this computer (a number like 3000).';
+          target = t.replace(/^localhost:/, '127.0.0.1:');
+        }
+        try {
+          const made = await w.add({ kind, target, when, value: value == null ? null : kind === 'url' ? String(value) : Number(value), message });
+          return `Watching (${made.id}): ${kind} ${target ?? ''} ${made.when}. I'll tell ${userName} when it happens.`;
+        } catch (e) { return String(e?.message ?? e); }
+      },
+    },
+    {
+      name: 'list_watchers', description: 'What you are watching for (watch_for), with ids.', parameters: z.object({}),
+      execute: async () => { const w = watchers(); const l = w ? w.list() : []; return l.length ? l.map(describeWatcher).join('\n') : 'Not watching anything.'; },
+    },
+    {
+      name: 'stop_watcher', description: 'Stop watching: an id from list_watchers, or "all".', parameters: z.object({ id: z.string() }),
+      execute: async ({ id }) => { const n = await watchers()?.remove(String(id)); return n ? `Stopped ${n} watcher${n === 1 ? '' : 's'}.` : 'No watcher with that id.'; },
+    },
+    {
+      name: 'message_phone',
+      description: `Send ${userName} a message on their phone (Telegram), wherever they are: when something they asked you to watch for happens, when a long job finishes, when they asked to be told later, or to answer them while they're away. screenshot: true attaches a picture of the screen. Works once they've paired their phone on the Phone page. Don't use it for an ordinary reply at the computer.`,
+      parameters: z.object({ text: z.string().describe('The message, plain text'), screenshot: z.boolean().optional() }),
+      execute: async ({ text, screenshot: withShot = false }, ctx) => {
+        const p = phone();
+        if (!p?.paired) return "Their phone isn't connected yet: they can pair it on the Phone page of the panel.";
+        await p.send(text);
+        if (withShot) {
+          const r = await screenshot({ target: 'screen' }, ctx).catch((e) => ({ error: e.message }));
+          const img = r?.content?.find?.((x) => x.type === 'image');
+          if (img) await p.sendPhoto(img.data, '', img.mediaType); else return `Sent the message, but the screenshot failed: ${r?.error ?? 'no picture'}.`;
+        }
+        return withShot ? 'Sent to their phone, with a screenshot.' : 'Sent to their phone.';
+      },
+    },
+    {
+      name: 'recall',
+      description: `Search everything said in past conversations with ${userName} on this computer (older than what you can see now, including turns folded into a summary), by meaning as well as words: "that thing about my laptop being slow" finds a talk about high CPU. Use it when they refer to something from before ("what did we decide about…", "the thing I told you last week", "that error from yesterday") and it isn't in your context or remembered facts. Returns dated snippets, best first.`,
+      parameters: z.object({ query: z.string().describe('What to look for, in a few words or a short sentence, e.g. "deepseek api key error"') }),
+      execute: async ({ query }) => semanticRecall(path.join(DATA_DIR, 'sessions'), query, { embedder: recallEmbedder(), indexFile: RECALL_INDEX(DATA_DIR), userName }),
     },
     {
       // The step trail on screen. Free to call: always alongside other tool calls, never in a turn of its own.
@@ -1310,6 +1505,15 @@ A drawing stays until the user clears it or the window changes; your next drawin
       execute: async () => focus.stop(),
     }] : []),
   ];
+  tools.push(...createMoreTools({
+    run, confirm, allowActions, actionsOff, userName, expand, fileDir, dataDir: DATA_DIR, embedder: recallEmbedder, more,
+    speak: (t) => speak(t),
+    callTool: async (name, args, ctx) => {
+      const t = tools.find((x) => x.name === name);
+      if (!t) throw new Error(`No tool ${name}.`);
+      return t.execute(t.parameters?.parse ? t.parameters.parse(args) : args, ctx);
+    },
+  }));
 
   // What's in front, for the live state. Quick and never fails: '' if the helper is missing, slow or denied.
   async function whereNow() {
@@ -1333,6 +1537,7 @@ A drawing stays until the user clears it or the window changes; your next drawin
   return {
     tools, hands, whereNow, frontNow, frontBounds, ink: inkEvents,
     liveWatch,
+    seedLiveShot: (frame) => mapLiveShot(frame),
     nextTurn: () => {
       // A new request: stop any leftover live watch from the previous one.
       if (liveWatch.on) liveWatch.stop();
