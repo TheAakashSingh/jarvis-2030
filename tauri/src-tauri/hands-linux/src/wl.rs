@@ -31,7 +31,7 @@ fn ask(sock: &PathBuf, line: &str, wait: Duration) -> Result<String, String> {
     s.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
     s.write_all(b"\n").map_err(|e| e.to_string())?;
     let mut answer = String::new();
-    BufReader::new(s).read_line(&mut answer).map_err(|e| format!("no answer from the Wayland helper: {e}"))?;
+    BufReader::new(s).read_line(&mut answer).map_err(|_| "The desktop hasn't let Jarvis use the mouse and keyboard yet. Look for its \"Allow remote interaction\" question, turn that on and press Share.".to_string())?;
     Ok(answer)
 }
 
@@ -60,10 +60,13 @@ fn reap_stale(sock: &PathBuf) {
 
 fn ask_ops(line: String) -> Result<String, String> {
     let sock = runtime_dir().join("jarvis-wl-hands.sock");
-    // The first request may wait on the desktop's "Allow remote interaction?" dialog.
-    let wait = Duration::from_secs(300);
+    // Only the warm-up waits for the desktop's "Allow remote interaction?" question. An action that finds it still
+    // unanswered says so soon, instead of looking stuck for minutes.
+    let wait = Duration::from_secs(if line.contains("\"ops\":[]") { 300 } else { 12 });
     let answer = match ask(&sock, &line, wait) {
         Ok(a) => a,
+        // It is there and waiting for that answer: starting another would only ask again.
+        Err(e) if e.contains("Allow remote interaction") => return Err(e),
         Err(_) => {
             let _guard = STARTING.lock().unwrap_or_else(|e| e.into_inner());
             if let Ok(a) = ask(&sock, &line, wait) {

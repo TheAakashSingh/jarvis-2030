@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Jarvis for Chrome",
+  "description": "Lets Jarvis on this computer work in your own Chrome tabs when you ask it to. It talks only to the Jarvis app here, never to a server.",
+  "version": "1.0.0",
+  "minimum_chrome_version": "120",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvk+HjeX40WzIPIAPqzrE/UAxpN5BowYQTHwetBIgWXQ0oVcxZ5PdUVe70ZQqAKknq7e4jSt9YfHrber125UiqW/HzUXy7kuAAkp7qoGvmsUKXMQS0NftrGAxxMrn182rI8DUzaogTOwYda6OOmbOZdRRJA9vb6y+5p+ynrJL/leCWdhNDgQqBT43yMEtGxYEQNh/PoXJKUgG6b6l/U4082X4ofBgwotCzxDDsmv9bvdwwkDteordZoP5sYhPvQJj8frAuaF7X8EdASmuVE5gEjMPLHIYzP7XLf2wrnSP9+9IAvWeD1ZHal2QUvKNvlGU5sWjvA+g6O8e4NY7BnJIBQIDAQAB",
+  "permissions": ["debugger", "tabs", "nativeMessaging", "alarms", "identity", "identity.email"],
+  "background": { "service_worker": "sw.js" },
+  "action": { "default_title": "Jarvis" }
+}

@@ -7,18 +7,13 @@ import { DEFAULT_VOICE } from '../fish.mjs';
 const src = (p) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf8');
 const side = src('../sidekick.mjs'), guide = src('../../../onboarding/onboarding.js');
 const looks = [...side.slice(side.indexOf('const LOOKS = ['), side.indexOf('];', side.indexOf('const LOOKS = ['))).matchAll(/\['(\w+)', '([^']+)', (DEFAULT_VOICE|'(\w+)')\]/g)];
-assert.deepEqual(looks.map((m) => m[1]), ['aku', 'jarvis', 'glayos', 'ultren', 'sarah', 'adrian', 'rita'], 'Aku first (the default, the 3D character), then JARVIS; the old blob and Anime Girl are gone');
+assert.deepEqual(looks.map((m) => m[1]), ['comet', 'aku'], 'the pointer first (the default), then the 3D character; the pixel characters are gone');
 const voices = Object.fromEntries(looks.map((m) => [m[1], m[4] ?? null]));
 assert.equal(DEFAULT_VOICE, '2680da81de8348a68e1f4dbaa79272f1');
-assert.equal(voices.jarvis, 'e13fa398a7f445a685316a3de6089ce7');
+assert.equal(voices.comet, 'e13fa398a7f445a685316a3de6089ce7');
 // Regression: the old blob spoke with JARVIS's voice (the default was JARVIS's ID).
-assert.equal(new Set([DEFAULT_VOICE, ...Object.values(voices).filter(Boolean)]).size, 7, 'every look has its own voice');
+assert.equal(new Set([DEFAULT_VOICE, ...Object.values(voices).filter(Boolean)]).size, 2, 'every look has its own voice');
 assert.ok(!/config\.fishVoice/.test(side), 'a saved fishVoice (the old JARVIS default) is never used');
-assert.equal(voices.sarah, '933563129e564b19a115bedd57b7406a');
-assert.equal(voices.adrian, 'bf322df2096a46f18c579d0baa36f41d');
-assert.equal(voices.rita, '84aadb575ed74e9aa44ba7ab8619d1a1');
-assert.equal(voices.ultren, '06cfdb3653a4496983d6ad77f98cc184');
-assert.equal(voices.glayos, 'ee885900b0874d12b1c3439d1e56cc95');
 for (const [, id, label] of looks) assert.ok(guide.includes(`['${id}', '${label}']`), `the setup guide offers ${label}`);
 // Each look greets you in its voice when picked, with the words Settings and the setup guide show.
 {
@@ -32,7 +27,7 @@ for (const [, id, label] of looks) assert.ok(guide.includes(`['${id}', '${label}
   assert.match(set, /v\.say\(LOOK_GREETINGS\[l\]\)/);
   // Each talks its own way, in the full prompt and in Lite mode, and the prompt names every look.
   assert.deepEqual(Object.keys(obj(side, 'LOOK_STYLE')), looks.map((m) => m[1]), 'a talking style for every look');
-  assert.match(side, /Personality: \$\{LOOK_STYLE\[config\.look\] \?\? LOOK_STYLE\.jarvis\}/);
+  assert.match(side, /Personality: \$\{LOOK_STYLE\[config\.look\] \?\? LOOK_STYLE\.comet\}/);
   assert.match(side, /style: LOOK_STYLE\[config\.look\]/);
   assert.match(side, /your name and your voice: \$\{LOOKS\.slice\(0, -1\)/);
 }
@@ -95,9 +90,11 @@ for (const who of ['sarah', 'adrian', 'rita', 'ultren', 'glayos']) {
   assert.equal(tops.size, 1, `${who} doesn't hop on its own while cheering (the kit moves it)`);
 }
 
-// JARVIS is the default look, and a saved look that's gone (the old blob, 'classic', or 'anime') becomes JARVIS.
-assert.match(side, /const DEFAULT_LOOK = 'aku';/);
-assert.match(side, /look: DEFAULT_LOOK, introDone/, 'a fresh install starts as Aku');
-assert.match(side, /if \(!LOOKS\.some\(\(\[id\]\) => id === config\.look\)\) config\.look = DEFAULT_LOOK;/, 'a gone look falls back to Aku');
+// The pointer is the default look; a saved look that's gone becomes it, and everyone moves to it once.
+assert.match(side, /const DEFAULT_LOOK = 'comet';/);
+assert.match(side, /look: DEFAULT_LOOK, introDone/, 'a fresh install starts as the pointer');
+assert.match(side, /if \(!LOOKS\.some\(\(\[id\]\) => id === config\.look\)\) config\.look = DEFAULT_LOOK;/, 'a gone look falls back to the pointer');
+assert.match(side, /if \(config\.design !== 2\)/, 'the new design is applied once');
+for (const page of ['../../../desktop.html', '../../../panel/index.html', '../../../onboarding/index.html']) assert.match(src(page), /jarvis\/comet\.js/, `${page} loads the pointer`);
 assert.ok(!/'anime'|Anime Girl/.test(side + guide + src('../../../panel/panel.js') + src('../../../jarvis/host.js') + src('../../../jarvis/people.js')), 'Anime Girl is gone');
 assert.equal(window.Jarvis.people.anime, undefined);

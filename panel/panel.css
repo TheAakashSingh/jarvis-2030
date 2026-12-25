@@ -17,7 +17,7 @@ html, body { height: 100%; background: transparent; }
 .frame {
   height: 100%; display: flex; flex-direction: column; overflow: hidden;
   background:
-    radial-gradient(circle at 50% 50%, rgba(80, 210, 190, 0.07) 0.9px, transparent 1.3px) 0 0 / 8px 8px,
+    radial-gradient(circle at 50% 50%, rgba(255, 154, 98, 0.07) 0.9px, transparent 1.3px) 0 0 / 8px 8px,
     var(--bg);
   color: var(--ink);
   border: 1px solid var(--line-hi);
@@ -72,7 +72,7 @@ html, body { height: 100%; background: transparent; }
 .head { display: flex; align-items: center; gap: 8px; padding: 6px var(--gut) 6px 4px; }
 .head-text { min-width: 0; flex: 1; display: grid; }
 /* Jarvis stands on a small LED pad, like the setup guide's. */
-.avatar { flex: none; width: 100px; height: 74px; margin-inline-end: -10px; background: radial-gradient(closest-side, rgba(120, 255, 226, 0.10), transparent) 50% 92% / 70% 22% no-repeat; }
+.avatar { flex: none; width: 100px; height: 74px; margin-inline-end: -10px; background: radial-gradient(closest-side, rgba(255, 154, 98, 0.10), transparent) 50% 92% / 70% 22% no-repeat; }
 /* Something it says (a new look, an update; not the setup guide's .quip bubble): in the status line's place for a moment, typed in its own font. */
 .head-text .by, .head-text .saying { grid-area: 2 / 1; }
 .saying {
@@ -104,7 +104,7 @@ html, body { height: 100%; background: transparent; }
 .looktile canvas { display: block; width: 104px; height: 76px; }
 .looktile .name { font: 700 var(--t-small)/1.25 var(--mono); font-stretch: 87.5%; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
 .looktile:hover { --bc: var(--line-hi); color: var(--ink); }
-.looktile[aria-checked="true"] { --bc: var(--accent); --fill: #0a2a28; color: var(--accent); }
+.looktile[aria-checked="true"] { --bc: var(--accent); --fill: #2a211d; color: var(--accent); }
 
 /* ---------- About: who made it ---------- */
 
@@ -121,8 +121,8 @@ html, body { height: 100%; background: transparent; }
   --bc: transparent; --fill: transparent;
   transition: color 120ms steps(2, end);
 }
-.navi:hover { color: var(--ink); --fill: rgba(120, 255, 226, 0.05); }
-.navi[aria-current="page"] { color: var(--accent); font-weight: 700; --fill: #0a2a28; --bc: var(--accent); }
+.navi:hover { color: var(--ink); --fill: rgba(255, 154, 98, 0.05); }
+.navi[aria-current="page"] { color: var(--accent); font-weight: 700; --fill: #2a211d; --bc: var(--accent); }
 /* Needs you (an update, no account): one small LED at the end, nothing more. */
 .navi .dot { display: none; width: 6px; height: 6px; margin-inline-start: auto; background: var(--accent); }
 .navi.flag .dot { display: block; }
@@ -204,7 +204,7 @@ html, body { height: 100%; background: transparent; }
 .item .text small { display: block; font-size: var(--t-small); line-height: 1.3; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
 .item.ask .text { color: var(--ink-2); }
 .item.bad .text, .item .text small.late { color: var(--danger); }
-.mark { width: 8px; height: 8px; justify-self: center; background: #1e3f3d; }
+.mark { width: 8px; height: 8px; justify-self: center; background: #3a404d; }
 
 /* ---------- What's new: one change per row, the title and its kind on one line, the date, then a line or two ---------- */
 .item.wn { grid-template-columns: minmax(0, 1fr); align-items: start; gap: 3px; padding: 8px 0; }
@@ -215,11 +215,11 @@ html, body { height: 100%; background: transparent; }
 .wn-kind.k-new { background: var(--accent); color: var(--accent-ink); }
 .wn-kind.k-improved { background: var(--line-hi); color: var(--ink); }
 .wn-kind.k-fixed { background: var(--line); color: var(--ink); }
-.wn-kind.k-removed { background: #12302e; color: var(--ink-2); }
+.wn-kind.k-removed { background: #2a211d; color: var(--ink-2); }
 .wn-date { font-size: var(--t-small); line-height: 1.3; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .wn-text { margin: 0; min-height: 2.8em; font-size: var(--t-small); line-height: 1.4; color: var(--ink-2); } /* two lines kept, so every row is one height */
 /* This update's changes: lit like the current page in the sidebar, the rest as they were. */
-.item.wn.fresh { padding-inline: 10px; background: #0a2a28; color: var(--ink); border-bottom-color: var(--bg); }
+.item.wn.fresh { padding-inline: 10px; background: #2a211d; color: var(--ink); border-bottom-color: var(--bg); }
 .item.did .mark { background: var(--accent-lo); }
 .item.bad .mark { background: var(--danger); }
 /* A question: two stacked bars, like a quote, instead of a dot. */
@@ -327,11 +327,11 @@ html, body { height: 100%; background: transparent; }
 /* Centred on the 4px track: (4 - 12) / 2. */
 .effort-range::-webkit-slider-thumb {
   -webkit-appearance: none; appearance: none; width: 12px; height: 12px; margin-top: -4px; border: 0; border-radius: 0;
-  background: var(--accent); box-shadow: 0 0 8px rgba(120, 255, 226, 0.6); cursor: pointer;
+  background: var(--accent); box-shadow: 0 0 8px rgba(255, 154, 98, 0.6); cursor: pointer;
 }
 .effort-range::-moz-range-track { height: 4px; background: var(--line); }
 .effort-range::-moz-range-progress { height: 4px; background: var(--accent); }
-.effort-range::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 0; background: var(--accent); box-shadow: 0 0 8px rgba(120, 255, 226, 0.6); cursor: pointer; }
+.effort-range::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 0; background: var(--accent); box-shadow: 0 0 8px rgba(255, 154, 98, 0.6); cursor: pointer; }
 .effort-range:focus-visible::-webkit-slider-thumb { background: var(--ink); box-shadow: 0 0 0 2px var(--bg); }
 .effort-range:focus-visible::-moz-range-thumb { background: var(--ink); box-shadow: 0 0 0 2px var(--bg); }
 /* The stops' names under their stops (--i of --n): the first and last flush with the ends of the track, the others
@@ -349,7 +349,7 @@ html, body { height: 100%; background: transparent; }
 
 /* Tooltip: a small LED-framed card against its control, dissolving in like the rows. */
 .tip {
-  position: fixed; z-index: 20; width: max-content; padding: 6px 10px; --bc: var(--line-hi); --fill: #08201f;
+  position: fixed; z-index: 20; width: max-content; padding: 6px 10px; --bc: var(--line-hi); --fill: #262b35;
   font-size: var(--t-small); line-height: 1.45; color: var(--ink);
 }
 .tip[hidden] { display: none; }
@@ -381,6 +381,6 @@ html, body { height: 100%; background: transparent; }
 .health .hrow { display: grid; grid-template-columns: 12px 80px 1fr; align-items: center; gap: var(--step); }
 .health .hname { font-size: var(--t-body); color: var(--ink); }
 .hlight { width: 8px; height: 8px; display: inline-block; }
-.hlight.ok { background: var(--accent); box-shadow: 0 0 6px rgba(120, 255, 226, 0.9), 0 0 14px rgba(120, 255, 226, 0.35); }
+.hlight.ok { background: var(--accent); box-shadow: 0 0 6px rgba(255, 154, 98, 0.9), 0 0 14px rgba(255, 154, 98, 0.35); }
 .hlight.warn { background: #ffc857; box-shadow: 0 0 6px rgba(255, 200, 87, 0.8); animation: led-blink 1.6s steps(2) infinite; }
 .hlight.bad { background: #ff5d6c; box-shadow: 0 0 8px rgba(255, 93, 108, 0.9); animation: led-blink 0.9s steps(2) infinite; }

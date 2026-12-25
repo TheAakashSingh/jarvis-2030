@@ -27,6 +27,11 @@ pub fn is_browser(name: &str) -> bool {
 pub fn hands_off(name: &str) -> Option<&'static str> {
     let n = name.to_lowercase();
     let key = n.rsplit('/').next().unwrap_or(&n);
+    // "org.gnome.Ptyxis" is Ptyxis: Wayland apps go by their full id.
+    hands_off_key(key).or_else(|| hands_off_key(key.rsplit('.').next().unwrap_or(key)))
+}
+
+fn hands_off_key(key: &str) -> Option<&'static str> {
     Some(match key {
         "gnome-terminal" | "gnome-terminal-server" | "kgx" | "console" => "Terminal",
         "kitty" => "Kitty",
@@ -130,6 +135,9 @@ pub fn self_test() -> Vec<(&'static str, bool)> {
         ("empty want is no match", !app_matches("Firefox", "Navigator", "")),
         ("terminals are hands-off", hands_off("gnome-terminal").is_some() && hands_off("kitty").is_some()),
         ("password apps are hands-off", hands_off("keepassxc").is_some() && hands_off("1password").is_some()),
+        ("terminals are hands-off by their full id", hands_off("org.gnome.Ptyxis").is_some() && hands_off("org.gnome.Console").is_some()),
+        ("window ids match padded or not", same_id("0x01000001", "0x1000001") && !same_id("0x1000001", "0x1000002") && !same_id("wayland", "wayland")),
+        ("the shell's answer is read whole", gdbus_text("('[{\"title\":\"it\\'s \\\\\"x\"}]',)\n").as_deref() == Some("[{\"title\":\"it's \\\"x\"}]") && gdbus_text("(true,)").as_deref() == Some("true")),
         ("normal apps are not hands-off", hands_off("gedit").is_none() && hands_off("firefox").is_none()),
         ("wayland: move and click", xdotool_ops(&["mousemove", "--", "10", "20", "click", "1"]).map(|o| o.len() == 2 && o[0]["op"] == "move" && o[1]["button"] == 1).unwrap_or(false)),
         ("wayland: scroll down", xdotool_ops(&["click", "5"]).map(|o| o[0]["op"] == "scroll" && o[0]["steps"] == 1).unwrap_or(false)),
@@ -140,6 +148,45 @@ pub fn self_test() -> Vec<(&'static str, bool)> {
         ("label contains the spoken words", label_matches("10 Hours Spa Music - Relaxing", "10 Hours Spa Music")),
         ("empty label is no match", !label_matches("", "Save")),
     ]
+}
+
+/// The same X11 window: wmctrl pads its ids with zeros ("0x01000001") and xprop doesn't ("0x1000001").
+pub fn same_id(a: &str, b: &str) -> bool {
+    let n = |s: &str| u64::from_str_radix(s.trim().trim_start_matches("0x").trim_start_matches("0X"), 16).ok();
+    n(a).is_some() && n(a) == n(b)
+}
+
+/// What gdbus printed for one answer: ('text',) or ("text",) or (true,), without its wrapping and escapes.
+pub fn gdbus_text(out: &str) -> Option<String> {
+    let t = out.trim().strip_prefix('(')?.strip_suffix(')')?.trim_end_matches(',').trim();
+    let q = t.chars().next()?;
+    if q != '\'' && q != '"' {
+        return Some(t.to_string());
+    }
+    let inner = t.strip_prefix(q)?.strip_suffix(q)?;
+    let (mut s, mut cs) = (String::new(), inner.chars());
+    while let Some(c) = cs.next() {
+        if c != '\\' {
+            s.push(c);
+            continue;
+        }
+        let hex = |n: usize, cs: &mut std::str::Chars| u32::from_str_radix(&cs.by_ref().take(n).collect::<String>(), 16).ok().and_then(char::from_u32);
+        match cs.next()? {
+            'n' => s.push('\n'),
+            't' => s.push('\t'),
+            'u' => s.push(hex(4, &mut cs)?),
+            'U' => s.push(hex(8, &mut cs)?),
+            other => s.push(other),
+        }
+    }
+    Some(s)
+}
+
+/// The same app under two names ("google-chrome" and "Google Chrome").
+pub fn same_app(a: &str, b: &str) -> bool {
+    let n = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let (a, b) = (n(a), n(b));
+    !a.is_empty() && !b.is_empty() && (a.contains(&b) || b.contains(&a))
 }
 
 /// True when a control or OCR line is the words the user asked to click.

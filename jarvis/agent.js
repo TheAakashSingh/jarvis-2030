@@ -156,6 +156,8 @@
     let tool = null, lastPose = null, lookAt = null, actUntil = 0, typedAt = -9;
     // Aku (the 3D character) is drawn only while it's the chosen look, once its model has loaded.
     const akuOn = () => !!R.akuAvatar?.ready && k.look === 'aku';
+    // The pointer (comet.js): Jarvis's own look, drawn smooth over the cleared LED body.
+    const cometOn = () => !!R.comet && k.look === 'comet';
     // Context handed to tool performances (agent-tools.js): timing, sounds and the face; the task tag shows the rest.
     const C = {
       k, sq: k.sq, face, S: k.S,
@@ -392,10 +394,11 @@
       k.appear(entrance(), x, y);
     };
     const MAX_COLS = 38, MAX_LINES = 7, THINK_COLS = 28, THINK_LINES = 1, METER = 7;
-    // Bubble text: Martian Mono (0.7 em per letter), sized to the bubble's line grid.
-    const fontPx = (t) => Math.round(CH * t * 0.64 * 2) / 2;
-    const colW = (t) => fontPx(t) * 0.7 + 0.35;
-    const TEXT_INK = '#dcfff6', TEXT_ACCENT = '#78ffe2';
+    // Bubble text: the system's own readable type, sized to the bubble's line grid. A line is measured letter by letter;
+    // colW is the room kept per letter, and the odd line of wide letters is drawn a touch narrower to fit.
+    const fontPx = (t) => Math.round(CH * t * 0.7 * 2) / 2;
+    const colW = (t) => fontPx(t) * 0.535;
+    const TEXT_INK = '#f5f6fa', TEXT_ACCENT = '#ff9a62';
     const T = () => clamp(k.P * 0.42, 1.4, 2.4);
     const G = R.glass;
     // Padding inside a bubble. The thinking tag is slim, one line, with its three dots before the words.
@@ -635,7 +638,7 @@
         ctx.shadowBlur = 8 + 12 * pulse + lv * 10;
         ctx.strokeStyle = G.rgba(G.ACC, 0.28 + 0.5 * pulse);
         ctx.lineWidth = 1.6;
-        ctx.strokeRect(f.x + 1, f.y + 1, f.w - 2, f.h - 2);
+        ctx.stroke(G.steppedPath(f.x + 1, f.y + 1, f.w - 2, f.h - 2, 8));
         const blink = bb.input.processing || Math.sin(now * 7) > -0.15;
         ctx.globalAlpha *= blink ? 1 : 0.25;
         ctx.fillStyle = G.HOT;
@@ -647,7 +650,7 @@
       if (streaming && f.w > 40) {
         const run = f.w - 32, u = pen.reduced ? 0.4 : (now * 0.8) % 1;
         ctx.save(); ctx.shadowColor = G.rgba(G.ACC, 0.8); ctx.shadowBlur = 6; ctx.fillStyle = G.HOT;
-        ctx.fillRect(f.x + 8 + run * u, f.y - 0.25, 16, 1.5); ctx.restore();
+        ctx.globalAlpha *= 0; ctx.restore();
       }
       // Thinking: three small squares, one lit at a time; before the words when there are any.
       if (bb.kind === 'thought' && bb.cloud.x > 0.3) {
@@ -656,7 +659,7 @@
           const on = i === lit;
           ctx.save();
           if (on) { ctx.shadowColor = G.rgba(G.ACC, 0.8); ctx.shadowBlur = 6; } else ctx.globalAlpha *= 0.55;
-          ctx.fillStyle = on ? G.ACC : G.MID; ctx.fillRect(Math.round(dx + i * 10), Math.round(cy - 2 - (on ? 1.5 : 0)), 4, 4);
+          ctx.fillStyle = on ? G.ACC : G.MID; ctx.beginPath(); ctx.arc(dx + 2 + i * 9, cy - (on ? 1.5 : 0), 2.4, 0, Math.PI * 2); ctx.fill();
           ctx.restore();
         }
       }
@@ -671,7 +674,7 @@
           let v = inp.levels[i];
           if (inp.processing) v = 0.15 + 0.7 * Math.max(0, Math.sin(now * 9 - i * 0.55)) ** 3;
           const bh = Math.max(2, v * mh);
-          ctx.fillRect(x0 + i * 5, bot - bh, 2, bh);
+          ctx.beginPath(); ctx.roundRect(x0 + i * 5, bot - mh / 2 - bh / 2, 3, bh, 1.5); ctx.fill();
         }
         ctx.restore();
       }
@@ -706,6 +709,21 @@
       ctx.restore();
     };
 
+    // Where each letter of a line starts (one entry more than it has letters), squeezed to `max` when it runs over.
+    const widths = new Map();
+    const lineX = (line, sty, fontFor, max) => {
+      const xs = [0];
+      for (let j = 0; j < line.s.length; j++) {
+        const em = line.s[j] === ' ' ? null : emojiAt(line.s, j), ch = em ? em.cluster : line.s[j], f = fontFor(sty?.[line.start + j] ?? 0), key = f + ch;
+        let w = widths.get(key);
+        if (w == null) { tctx.font = f; w = tctx.measureText(ch).width; if (widths.size > 4000) widths.clear(); widths.set(key, w); }
+        xs.push(xs[j] + w);
+        if (em) for (let q = 1; q < em.n; q++) { xs.push(xs[j] + w); j++; }
+      }
+      const over = xs.at(-1) / max;
+      return over > 1 ? xs.map((x) => x / over) : xs;
+    };
+
     // ---- the bubble's words: real type, crisp at any size ----
     const drawText = (ctx, env, bb) => {
       const ph = bb.input && !bb.text;
@@ -733,13 +751,13 @@
         let f = fonts.get(st);
         if (!f) {
           const w = st & (md?.BOLD ?? 0) ? 700 : base, it = st & (md?.ITAL ?? 0) ? 'italic ' : '';
-          f = `${it}${w} ${fpx}px "Martian Mono", "Jarvis Arabic", Menlo, ui-monospace, monospace`; fonts.set(st, f);
+          f = `${it}${w} ${fpx}px ${G.SANS}`; fonts.set(st, f);
         }
         return f;
       };
       let curFont = '';
       tctx.textBaseline = 'middle'; tctx.textAlign = 'left';
-      const ink = dim ? css(PAL[L - 2], 0.9) : TEXT_INK, accent = dim ? ink : TEXT_ACCENT;
+      const ink = dim ? G.DIM : TEXT_INK, accent = dim ? ink : TEXT_ACCENT;
       for (let li = first; li <= last; li++) {
         const line = lines[li], cy = (li - s0 + 0.5) * lh;
         // Lines scrolling past the top or bottom fade out instead of being cut in half.
@@ -759,12 +777,14 @@
           }
           continue;
         }
+        const xs = lineX(line, ph ? null : bb.sty, fontFor, iw);
+        curFont = '';
         for (let j = 0; j < line.s.length; j++) {
-          const idx = line.start + j;
+          const idx = line.start + j, wide = xs[j + 1] - xs[j];
           if (idx >= shown) break;
           if (line.s[j] === ' ') {
             // A link's underline runs on under the spaces between its words.
-            if (R.md && (bb.sty?.[idx] ?? 0) & R.md.LINK && (bb.sty?.[idx + 1] ?? 0) & R.md.LINK) { tctx.fillStyle = TEXT_ACCENT; tctx.fillRect(j * cw, cy + lh * 0.36, cw, Math.max(1, t * 0.4)); }
+            if (R.md && (bb.sty?.[idx] ?? 0) & R.md.LINK && (bb.sty?.[idx + 1] ?? 0) & R.md.LINK) { tctx.fillStyle = TEXT_ACCENT; tctx.fillRect(xs[j], cy + lh * 0.36, wide, Math.max(1, t * 0.4)); }
             continue;
           }
           const em = emojiAt(line.s, j);
@@ -773,11 +793,11 @@
           // in place: a little hop per letter made the line being read shake while it streamed in.
           const st = ph ? 0 : bb.sty?.[idx] ?? 0, f = fontFor(st);
           if (f !== curFont) { tctx.font = f; curFont = f; }
-          const age = ph ? 9 : now - (bb.at[idx] ?? 0), x = j * cw + (em ? cw * 0.15 : 0), y = cy;
+          const age = ph ? 9 : now - (bb.at[idx] ?? 0), x = xs[j], y = cy;
           const marked = md && st & (md.CODE | md.LINK);
           tctx.fillStyle = age < 0.12 ? '#ffffff' : marked ? accent : ink;
           tctx.fillText(ch, x, y);
-          if (md && st & md.LINK) tctx.fillRect(x, cy + lh * 0.36, cw, Math.max(1, t * 0.4));
+          if (md && st & md.LINK) tctx.fillRect(x, cy + lh * 0.36, wide, Math.max(1, t * 0.4));
           if (em) j += em.n - 1;
         }
       }
@@ -788,7 +808,7 @@
         if (bb.text) ({ li, col } = caretAt(bb.lines, bb.input.caret ?? bb.text.length));
         if (col >= bb.cols) col = bb.cols - 1;
         const cy = (li - s0) * lh;
-        if (cy > -1 && cy < ih) { tctx.fillStyle = css(HOT); tctx.fillRect(col * cw + 0.5, cy + lh * 0.15, Math.max(1.5, t * 0.8), lh * 0.7); }
+        if (cy > -1 && cy < ih) { tctx.fillStyle = TEXT_ACCENT; tctx.fillRect((bb.text ? lineX(bb.lines[li], bb.sty, fontFor, iw)[col] ?? 0 : 0) + 0.5, cy + lh * 0.15, Math.max(1.5, t * 0.8), lh * 0.7); }
       }
       // Clip to the frame as it is this instant: it may still be growing, or shrinking away on close.
       const cx1 = fr.x + fr.w - padX(bb) + 2, cy1 = fr.y + fr.h - padY(bb) - (bb.input?.listen ? (METER + 1) * P : 0) - footH(bb) + 2;
@@ -802,7 +822,7 @@
     };
 
     // ---- the task tag under the body: a spinner, what it's doing (dim) and what on (bright), then a tick or a cross ----
-    const TAG_VERB = `400 12px ${G.MONO}`, TAG_THING = `500 12px ${G.MONO}`, TAG_H = 30, TAG_MAX = 340;
+    const TAG_VERB = `400 13px ${G.SANS}`, TAG_THING = `600 13px ${G.SANS}`, TAG_H = 30, TAG_MAX = 340;
     // label is the verb ("running"), detail the thing ("npm test"); a label alone shows bright.
     const tagWords = (st) => {
       if (st.words) return st.words;
@@ -830,24 +850,16 @@
       G.chrome(ctx, g.x, g.y, g.w, g.h, { edge: fail ? G.CORAL : G.ACC });
       const sx = g.x + 20, sy = g.y + g.h / 2;
       if (!st.status) {
-        const head = Math.floor(now * 14) % 8;
-        for (let i = 0; i < 8; i++) {
-          const a = (i / 8) * Math.PI * 2 - Math.PI / 2, d = (head - i + 8) % 8;
-          ctx.fillStyle = d === 0 ? G.HOT : d < 3 ? G.ACC : G.DEEP;
-          ctx.fillRect(Math.round(sx + Math.cos(a) * 5) - 1, Math.round(sy + Math.sin(a) * 5) - 1, 2, 2);
-        }
-        // Its progress along the bottom edge when known, else a light running along it.
-        const run = g.w - 32;
-        ctx.save(); ctx.shadowColor = G.rgba(G.ACC, 0.8); ctx.shadowBlur = 6; ctx.fillStyle = G.ACC;
-        if (st.p != null) ctx.fillRect(g.x + 16, g.y + g.h - 1.5, run * clamp(st.p, 0, 1), 1.5);
-        else ctx.fillRect(g.x + 16 + (run - 14) * (pen.reduced ? 0.3 : (now * 0.9) % 1), g.y + g.h - 1.5, 14, 1.5);
-        ctx.restore();
+        ctx.lineCap = 'round'; ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(255,255,255,0.16)'; ctx.beginPath(); ctx.arc(sx, sy, 5.5, 0, Math.PI * 2); ctx.stroke();
+        const from = st.p != null ? -Math.PI / 2 : pen.reduced ? 0 : now * 7;
+        ctx.strokeStyle = G.ACC; ctx.beginPath(); ctx.arc(sx, sy, 5.5, from, from + (st.p != null ? Math.PI * 2 * clamp(st.p, 0, 1) : 1.8)); ctx.stroke();
       } else if (!fail) {
         ctx.fillStyle = G.ACC;
-        for (const [dx, dy] of [[-4, 0], [-3, 1], [-2, 2], [-1, 3], [0, 4], [1, 3], [2, 2], [3, 1], [4, 0], [5, -1], [6, -2]]) ctx.fillRect(sx + dx - 1, sy + dy - 1, 2, 2);
+        ctx.strokeStyle = '#6fd6a0'; ctx.lineWidth = 2; ctx.lineCap = ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(sx - 4.5, sy + 0.5); ctx.lineTo(sx - 1.5, sy + 3.5); ctx.lineTo(sx + 5, sy - 3.5); ctx.stroke();
       } else {
         ctx.fillStyle = G.CORAL;
-        for (let q = -4; q <= 4; q += 2) { ctx.fillRect(sx + q - 1, sy + q - 1, 2, 2); ctx.fillRect(sx + q - 1, sy - q - 1, 2, 2); }
+        ctx.strokeStyle = G.CORAL; ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(sx - 4, sy - 4); ctx.lineTo(sx + 4, sy + 4); ctx.moveTo(sx + 4, sy - 4); ctx.lineTo(sx - 4, sy + 4); ctx.stroke();
       }
       let tx = g.x + 36;
       if (verb) tx += G.typed(ctx, verb, tx, sy + 0.5, TAG_VERB, G.DIM, (st.age - 0.08) / 0.25) + 7;
@@ -944,12 +956,13 @@
             pen.home = [station.x ?? m.x, station.y ?? m.y]; pen.follow = !!station.byCursor; pen.tip = [m.x - ox, m.y - oy]; pen.held = true;
             presence.summoned = true; fol.on = false; station.moving = station.rush = false; m.drive = penDrive;
           }
-          if (k.form !== 'cursor') await k.morph?.('cursor');
+          if (k.form !== 'cursor') { const small = k.morph?.('cursor'); if (!cometOn()) await small; } // the pointer sets off at once, shrinking as it goes
         },
         move: (x, y) => penFly(x, y),
         // A hop, not a glide: it blinks out and comes back on with its tip at (x, y).
         jump(x, y) {
           pen.idle = null;
+          if (cometOn() && !pen.reduced) return penFly(x, y); // the pointer glides there, with its tail
           return k.blink?.(() => { if (pen.held) { pen.tip = [x, y]; penDrive(0); m.vx = m.vy = 0; } }) ?? Promise.resolve();
         },
         // Straight there this frame (it's dragging something: a card's corner, a part being moved).
@@ -960,7 +973,7 @@
           await penTween(dur, (u) => { const e = penSmooth(u); pen.tip = penAt(pts, e); onP(e); });
           onP(1); await penWait(0.04);
         },
-        async tap(x, y) { await penFly(x, y); k.S('pip'); await penTween(0.16, (u) => { pen.tip = [x, y + Math.sin(u * Math.PI) * 3]; }); },
+        async tap(x, y) { await penFly(x, y); k.S('pip'); pen.press = true; setTimeout(() => { pen.press = false; }, 120); await penTween(0.16, (u) => { pen.tip = [x, y + Math.sin(u * Math.PI) * 3]; }); },
         // Drift just off a finished mark (down and right of it), so the cursor never covers it.
         rest(x, y) { const [x0, y0] = pen.tip, tx = x + 16, ty = y + 14; return penTween(0.2, (u) => { const e = penEase(u); pen.tip = [lerp(x0, tx, e), lerp(y0, ty, e)]; }); },
         park(kind, x, y) {
@@ -1311,7 +1324,7 @@
           if (dying[i].closing > 0.35) { dying[i].closed.resolve(); dying.splice(i, 1); }
         }
       },
-      gridOver: () => { if (akuOn()) R.akuAvatar.clearBodyLeds?.(k); },
+      gridOver: () => { if (cometOn()) R.comet.clear(k); if (akuOn()) R.akuAvatar.clearBodyLeds?.(k); },
       // The area drawn off the grid (bubbles, their tails, the task tag), so the patch on screen covers it.
       extent: () => {
         if (!stage()) return null;
@@ -1321,6 +1334,7 @@
           const rad = k.R * 1.9, ox = lastPose?.ox ?? 0, oy = lastPose?.oy ?? 0;
           add(m.x + ox - rad, m.y + oy - rad * 1.3, m.x + ox + rad, m.y + oy + rad * 0.9);
         }
+        if (cometOn()) add(...R.comet.box(...R.comet.tip(k, lastPose?.ox ?? 0, lastPose?.oy ?? 0)));
         for (const bb of [b, ...dying]) if (bb) { add(bb.x.x - 8, bb.y.x - 8, bb.x.x + bb.w.x * 1.08 + 8, bb.y.x + bb.h.x * 1.08 + 8); add(bb.tail.x.x - 8, bb.tail.y.x - 8, bb.tail.x.x + 8, bb.tail.y.x + 8); }
         if (tool) { const g = tagBox(tool); add(g.x, g.y - 10, g.x + g.w, g.y + g.h); }
         return e;
@@ -1336,7 +1350,7 @@
       },
       // Nothing drawn outside the LED grid this frame, so the grid alone decides whether the picture changed.
       // Keep painting while the 3D face is animating (idle loop included).
-      quiet: () => !b && !dying.length && !tool && !akuOn(),
+      quiet: () => !b && !dying.length && !tool && !akuOn() && !cometOn(),
       over: (ctx, env) => {
         if (!stage()) return;
         // 3D Aku face under bubbles: talk / wave / walk / dance / idle from the GLB.
@@ -1351,6 +1365,11 @@
             talking, level: voiceOn ? R.voiceOut.level?.() ?? 0 : (talking ? 0.25 + 0.25 * Math.sin(now / 70) : 0),
             feel: (voiceOn ? R.voiceOut.feel?.() : null) ?? b?.mood ?? null });
           R.akuAvatar.blit(ctx, k, lastPose?.ox ?? 0, lastPose?.oy ?? 0);
+        }
+        if (cometOn()) {
+          const voiceOn = !!R.voiceOut?.playing?.(), [x, y, s] = R.comet.tip(k, pen.held ? 0 : lastPose?.ox ?? 0, pen.held ? 0 : lastPose?.oy ?? 0);
+          const mode = voiceOn ? 'talk' : lastPose?.mode === 'listen' ? 'listen' : tool || lastPose?.mode === 'think' ? 'think' : null;
+          R.comet.draw(ctx, x, y, s, { mode, level: voiceOn ? R.voiceOut.level?.() ?? 0.4 : lastPose?.heard ?? b?.input?.level ?? 0.3, press: pen.held && !!pen.press, now, still: pen.reduced, alpha: k.presence === 'shown' ? 1 : clamp(k.presU ?? 1, 0, 1) });
         }
         // The tag goes under every bubble, so it can never cover the words or the Allow and Don't allow buttons of the
         // open one, nor sit on one that's fading out (the tag takes its usual spot back as soon as a bubble closes).

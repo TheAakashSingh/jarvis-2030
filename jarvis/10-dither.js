@@ -52,7 +52,7 @@
       // everything else are shared. Any other look (a gone one) is JARVIS; 'classic', the goo blob and its arrow, is
       // only drawn when a page has no jarvis.js.
       // 'aku' is the 3D character (aku-avatar.js, drawn by agent.js over a cleared body), standing on JARVIS's body.
-      const drawn = (l) => (l === 'jarvis' || l === 'aku' ? Jarvis.jarvis : Jarvis.people?.[l]);
+      const drawn = (l) => (l === 'jarvis' || l === 'aku' || l === 'comet' ? Jarvis.jarvis : Jarvis.people?.[l]);
       const pickLook = (l) => (drawn(l) ? l : drawn('jarvis') ? 'jarvis' : 'classic');
       let look = pickLook(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('look') : null);
       const jst = { spin: 0, dt: 0.016 };
@@ -73,7 +73,7 @@
         if (!quiet) S(name);
       };
       let wasFlung = false, wasAsleep = false, snoreT = 3;
-      const spawn = (x, y, vx, vy, g, lvl, size = 0, rate = 1) => parts.push({ x, y, vx, vy, g, lvl, size, rate, life: 1 });
+      const spawn = (x, y, vx, vy, g, lvl, size = 0, rate = 1) => look !== 'comet' && parts.push({ x, y, vx, vy, g, lvl, size, rate, life: 1 });
       let browAt = [];
       let P = 4, gw = 0, gh = 0, IW = 0, IH = 0, R = 40, t = 0, dripT = 0.6;
       const off = document.createElement('canvas');
@@ -224,7 +224,7 @@
         rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) if (r[i] === '#') for (let a = 0; a < sc; a++) for (let b = 0; b < sc; b++) put(x0 + 2 + i * sc + b, y0 + 2 + j * sc + a, ink); });
       };
       const drawHands = (bx, by) => {
-        if (arms < 0.12 || form === 'cursor' || look === 'jarvis') return;
+        if (arms < 0.12 || form === 'cursor' || look === 'jarvis' || look === 'comet') return;
         // Floating mitts, no arms: they pop out of the body edge and stay readable over it.
         const hr = Math.max(2, Math.round(((R * 0.25) / P) * Math.min(1, arms * 1.25)));
         for (const h of hands) {
@@ -898,7 +898,7 @@
           // Snapped to whole screen pixels: a part-pixel shift resamples the dots unevenly, so they'd shimmer.
           const dpr = env.dpr || 1;
           if (glide) ctx.translate(Math.round((bx - Math.round(bx / P) * P) * dpr) / dpr, Math.round((by - Math.round(by / P) * P) * dpr) / dpr);
-          const crt = crtXform(), mx = morphXform();
+          const crt = look === 'comet' ? null : crtXform(), mx = look === 'comet' ? null : morphXform(); // the pointer fades, it has no tube
           if (crt) {
             ctx.save();
             ctx.translate(bx, by); ctx.scale(Math.max(crt.sx, 0.0001), crt.sy); ctx.translate(-bx, -by);

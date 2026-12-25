@@ -1,0 +1,28 @@
+/* The setup guide in the app's look: the same graphite, apricot and rounded shapes as the panel (panel/theme.css). */
+:root {
+  --bg: #111317; --panel: #191c22; --raised: #20242c;
+  --ink: #f4f5f8; --ink-2: #c1c6d1; --ink-3: #969dab;
+  --accent: #ff9a62; --accent-hi: #ffb88f; --accent-lo: #f0834a; --accent-ink: #2a1306;
+  --line: #262a33; --line-hi: #363c48; --line-hot: #5a6272;
+  --danger: #ff8d86; --good: #6fd6a0; --amber: #f4c267;
+  --display: "Ubuntu Sans", "Inter", "Ubuntu", "Cantarell", system-ui, sans-serif;
+  --mono: "Ubuntu Sans", "Inter", "Ubuntu", "Cantarell", "Jarvis Arabic", system-ui, sans-serif;
+  --code: "Ubuntu Sans Mono", "Ubuntu Mono", ui-monospace, monospace;
+  --t-head: 14px; --t-body: 13.5px; --t-small: 12.5px;
+}
+body { background: radial-gradient(560px 420px at 150px 330px, rgba(255, 138, 76, 0.13), transparent 70%), var(--bg); font-family: var(--mono); }
+h1, h2 { letter-spacing: -0.01em; }
+.px { --bw: 1px; --round: 12px; border-radius: var(--round); clip-path: none; }
+.px::before { clip-path: none; border-radius: calc(var(--round) - var(--bw)); }
+.px:focus-visible, .px:has(:focus-visible) { --bc: var(--accent); --bw: 2px; outline: none; }
+.px:focus-visible::before, .px:has(:focus-visible)::before { box-shadow: none; }
+h1 { font-weight: 700; text-shadow: none; }
+h1, .quip, #quip { text-shadow: none; }
+.progress li { height: 5px; border-radius: 3px; box-shadow: none !important; }
+.led, .dl i { border-radius: 50%; box-shadow: none !important; }
+.switch.px { width: 40px; height: 23px; --round: 99px; --bc: #3a404d; --fill: #3a404d; }
+.switch.px::after { top: 3px; left: 3px; width: 17px; height: 17px; border-radius: 50%; clip-path: none; background: #fff; box-shadow: none; }
+.switch.px[aria-checked="true"] { --bc: var(--accent-lo); --fill: var(--accent-lo); }
+.switch.px[aria-checked="true"]::after { transform: translateX(17px); background: #fff; box-shadow: none; }
+.btn, .count, .waiting { text-transform: none; letter-spacing: 0; font-stretch: 100%; }
+.btn { font-size: 13.5px; font-weight: 600; }

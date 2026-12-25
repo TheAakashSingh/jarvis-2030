@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+process.env.JARVIS_BROWSER = 'off'; // the stand-in hands, not a real Chrome
 
 const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-agentrun-')));
 // The worker's home is the temp folder too, so nothing it does can reach the real one.
@@ -102,7 +103,7 @@ const c = await mgr.start({ type: 'operator', title: 'YouTube info cards', brief
 const endC = await doneC;
 const logC = fs.readFileSync(process.env.FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 assert.equal(endC.type, 'done', `${endC.agent.reason}\n${JSON.stringify(logC, null, 1)}`);
-assert.deepEqual([...logC[0].tools].sort(), ['act_in_app', 'finish', 'list_windows', 'open', 'plan', 'read_window', 'stop_watching', 'take_screenshot', 'watch_screen']);
+assert.deepEqual([...logC[0].tools].sort(), ['act_in_app', ...(process.platform === 'linux' ? ['browser'] : []), 'finish', 'list_windows', 'open', 'plan', 'read_window', 'stop_watching', 'take_screenshot', 'watch_screen']);
 const acts = logC.filter((l) => l.name === 'act_in_app');
 assert.deepEqual(acts.slice(0, 4).map((l) => l.isError), [false, false, false, true], 'the fourth identical scroll is refused');
 // Regression: the operator's tools never start a new request, so one Allow on a Send used to cover every later Send in

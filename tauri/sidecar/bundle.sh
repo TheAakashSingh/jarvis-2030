@@ -11,6 +11,8 @@ if [ -z "$ES" ]; then
 fi
 [ -x "$ES" ] || { echo "esbuild not found; set ESBUILD=/path/to/esbuild" >&2; exit 1; }
 rm -rf dist && mkdir -p dist/node_modules
+# The Chrome extension and its native messaging host (chromelink.mjs copies them into place).
+cp -R chrome dist/chrome
 # web_fetch (GG Coder's) loads its page and PDF readers by dynamic import, which a bundler can't follow: they stay
 # external and are copied below. linkedom is also bundled, because web_search imports it directly.
 WEB_EXT=(--external:@mozilla/readability --external:turndown --external:turndown-plugin-gfm --external:unpdf)

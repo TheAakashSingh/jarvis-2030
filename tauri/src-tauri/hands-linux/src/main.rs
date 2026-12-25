@@ -75,6 +75,40 @@ fn parse_wmctrl_list() -> Result<Vec<Win>, String> {
     Ok(wins)
 }
 
+/// The Jarvis extension in GNOME Shell (tauri/gnome-extension): every window, native Wayland ones too, with its real
+/// place on the screen, the one in front first. None when it isn't installed.
+fn shell_windows() -> Option<Vec<Win>> {
+    if !wayland_session() {
+        return None;
+    }
+    let rows: Vec<Value> = serde_json::from_str(&shell_call("List", &[])?).ok()?;
+    let num = |v: &Value, k: &str| v[k].as_f64().unwrap_or(0.0);
+    let s = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
+    Some(rows.iter().map(|v| Win {
+        id: format!("shell-{}", s(v, "id")),
+        title: s(v, "title"),
+        app: s(v, "app"),
+        class: if s(v, "class").is_empty() { s(v, "appId") } else { s(v, "class") },
+        bounds: [num(v, "x"), num(v, "y"), num(v, "w"), num(v, "h")],
+    }).collect())
+}
+
+/// Calls the extension; its one answer as plain text.
+fn shell_call(method: &str, args: &[&str]) -> Option<String> {
+    let full = format!("com.singhjitech.Jarvis.Windows.{method}");
+    let mut a = vec!["call", "--session", "--timeout", "2", "--dest", "com.singhjitech.Jarvis.Windows", "--object-path", "/com/singhjitech/Jarvis/Windows", "--method", &full];
+    a.extend_from_slice(args);
+    logic::gdbus_text(&run("gdbus", &a).ok()?)
+}
+
+/// The open windows: from GNOME Shell when its extension is there, else the X11 ones.
+fn windows() -> Result<Vec<Win>, String> {
+    match shell_windows() {
+        Some(w) => Ok(w),
+        None => parse_wmctrl_list(),
+    }
+}
+
 fn win_json(w: &Win) -> Value {
     json!({
         "id": w.id,
@@ -91,9 +125,6 @@ fn active_window_id() -> Option<String> {
     if id.is_empty() || id == "0x0" { None } else { Some(id.to_string()) }
 }
 
-fn same_win_id(a: &str, b: &str) -> bool {
-    a.eq_ignore_ascii_case(b) || a.trim_start_matches("0x").eq_ignore_ascii_case(b.trim_start_matches("0x"))
-}
 
 fn screen_bounds() -> [f64; 4] {
     if let Ok(text) = run("xdotool", &["getdisplaygeometry"]) {
@@ -117,6 +148,9 @@ fn focused_app() -> Option<(String, String)> {
 
 fn resolve(target: &str, wins: &[Win]) -> Result<Win, String> {
     if target == "front" || target == "screen" {
+        if let Some(w) = wins.first().filter(|w| w.id.starts_with("shell-")) {
+            return Ok(w.clone()); // the shell lists the one in front first
+        }
         // Native Wayland apps (Cursor, some GNOME apps) are missing from wmctrl, so X11's active window
         // can still be Chrome while the user is looking at Cursor. AT-SPI reports the real focused app.
         if let Some((name, title)) = focused_app() {
@@ -131,25 +165,92 @@ fn resolve(target: &str, wins: &[Win]) -> Result<Win, String> {
             return Ok(Win { id: "wayland".into(), title, app: name.clone(), class: name, bounds: screen_bounds() });
         }
         if let Some(id) = active_window_id() {
-            if let Some(w) = wins.iter().find(|w| same_win_id(&w.id, &id)) {
+            if let Some(w) = wins.iter().find(|w| logic::same_id(&w.id, &id)) {
                 return Ok(w.clone());
             }
         }
         return wins.first().cloned().ok_or_else(|| "No windows are open.".into());
     }
     if let Some(id) = target.strip_prefix("window:") {
-        return wins.iter().find(|w| w.id.eq_ignore_ascii_case(id) || w.id.trim_start_matches("0x").eq_ignore_ascii_case(id.trim_start_matches("0x")))
+        return wins.iter().find(|w| w.id == id || logic::same_id(&w.id, id))
             .cloned()
-            .ok_or_else(|| format!("No window {id}."));
+            .ok_or_else(|| format!("No matching window: {id} was closed. List the windows again."));
     }
     if let Some(name) = target.strip_prefix("app:") {
         return wins.iter().find(|w| logic::app_matches(&w.app, &w.class, name) || w.title.to_lowercase().contains(&name.to_lowercase()))
             .cloned()
-            .ok_or_else(|| format!("No open window for {name}."));
+            .or_else(|| focused_native(name))
+            .ok_or_else(|| format!("No matching window for {name}: it isn't open, or it isn't the one in front."));
     }
     wins.iter().find(|w| logic::app_matches(&w.app, &w.class, target) || w.title.to_lowercase().contains(&target.to_lowercase()))
         .cloned()
-        .ok_or_else(|| format!("No open window for {target}."))
+        .or_else(|| focused_native(target))
+        .ok_or_else(|| format!("No matching window for {target}: it isn't open, or it isn't the one in front."))
+}
+
+/// A native Wayland window (wmctrl can't see those), only while it's the one being used.
+fn focused_native(want: &str) -> Option<Win> {
+    let (name, title) = focused_app()?;
+    if !logic::app_matches(&name, &name, want) && !logic::same_app(&name, want) {
+        return None;
+    }
+    Some(Win { id: "wayland".into(), title, app: name.clone(), class: name, bounds: screen_bounds() })
+}
+
+/// Right before anything is typed or clicked in `w`: it must be the window in front. Waits a moment for it to get
+/// there, and otherwise says which app has the keyboard instead of typing into that one.
+fn in_front(w: &Win) -> Result<(), String> {
+    let mut other = String::new();
+    for i in 0..8 {
+        if i > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+        }
+        if w.id.starts_with("shell-") {
+            let Some(f) = shell_windows().and_then(|v| v.into_iter().next()) else { continue };
+            if f.id == w.id || f.class == w.class {
+                return refuse_hands_off(&f);
+            }
+            other = f.app;
+            continue;
+        }
+        // A focused native Wayland app is the answer when there is one: X11 may still name the window used before it.
+        if let Some((name, _)) = focused_app() {
+            if logic::same_app(&name, &w.app) || logic::same_app(&name, &w.class) {
+                return logic::hands_off(&name).map_or(Ok(()), |l| Err(format!("{l} is hands-off: I won't type or click there.")));
+            }
+            other = name;
+            continue;
+        }
+        if let Some(id) = active_window_id() {
+            if logic::same_id(&id, &w.id) {
+                return Ok(());
+            }
+            // A dialog the app just opened is its own window.
+            if let Some(a) = parse_wmctrl_list().unwrap_or_default().into_iter().find(|a| logic::same_id(&a.id, &id)) {
+                if a.class == w.class {
+                    return Ok(());
+                }
+                other = a.app;
+            }
+        }
+    }
+    let what = if w.app.is_empty() { "the window you mean".to_string() } else { w.app.clone() };
+    Err(if other.is_empty() { format!("I can't tell whether {what} is in front, so I did nothing there. Click it once and ask again.") } else { format!("{other} is in front, not {what}, so I did nothing there.") })
+}
+
+/// A control in the app, by name or "#id", through its accessibility actions. Ok(true): done and checked.
+fn atspi_act(cmd: &str, app: &str, query: &str, value: &str) -> Result<bool, String> {
+    const SCRIPT: &str = include_str!("atspi_list.py");
+    let v = py_json("atspi_list.py", SCRIPT, &[cmd, app, query, value]).map_err(|e| format!("This needs python3 with AT-SPI: {}", e.lines().last().unwrap_or("")))?;
+    if v["ok"].as_bool() != Some(true) {
+        return Err(v["error"].as_str().unwrap_or("That control couldn't be used.").to_string());
+    }
+    Ok(v["done"].as_bool() == Some(true))
+}
+
+fn atspi_value(app: &str, query: &str) -> Option<String> {
+    const SCRIPT: &str = include_str!("atspi_list.py");
+    py_json("atspi_list.py", SCRIPT, &["value", app, query]).ok()?.get("value")?.as_str().map(str::to_string)
 }
 
 fn refuse_hands_off(w: &Win) -> Result<(), String> {
@@ -160,6 +261,12 @@ fn refuse_hands_off(w: &Win) -> Result<(), String> {
 }
 
 fn activate(w: &Win) -> Result<(), String> {
+    if let Some(id) = w.id.strip_prefix("shell-") {
+        return match shell_call("Activate", &[id]) {
+            Some(ok) if ok == "true" => Ok(()),
+            _ => Err(format!("{} couldn't be brought to the front.", w.app)),
+        };
+    }
     run("wmctrl", &["-i", "-a", &w.id]).map(|_| ())
 }
 
@@ -368,30 +475,43 @@ fn bounds_center(b: &[Value]) -> Option<(f64, f64)> {
     Some((b[0].as_f64()? + b[2].as_f64()? / 2.0, b[1].as_f64()? + b[3].as_f64()? / 2.0))
 }
 
+/// The control a step means: "#id" from read_window, or its label.
+fn control_name(step: &Value) -> Option<String> {
+    if let Some(id) = step.get("id").and_then(|v| v.as_u64()) {
+        return Some(format!("#{id}"));
+    }
+    step.get("field").and_then(|f| f.as_str()).map(str::trim).filter(|f| !f.is_empty()).map(str::to_string)
+}
+
 fn do_act(plan: &Value) -> Result<Value, String> {
     let wayland = wl::native();
-    let wins = match parse_wmctrl_list() {
+    let wins = match windows() {
         Ok(w) => w,
         Err(_) if wayland => Vec::new(),
         Err(e) => return Err(e),
     };
-    let target = plan.get("window").and_then(|v| v.as_str()).map(|id| format!("window:{id}"))
+    let window = match plan.get("window") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(Value::Number(n)) if n.as_u64().is_some() => Some(format!("0x{:x}", n.as_u64().unwrap_or(0))),
+        Some(other) => return Err(format!("{other} isn't a window id.")),
+    };
+    let target = window.map(|id| format!("window:{id}"))
         .or_else(|| plan.get("app").and_then(|v| v.as_str()).map(|a| {
             if a == "front" || a == "screen" { a.to_string() } else { format!("app:{a}") }
         }))
         .unwrap_or_else(|| "front".into());
-    // Wayland: native windows are invisible to wmctrl, so a target it can't find is the window that has focus now
-    // (the one the user is looking at, or the one just opened); clicks are then screen coordinates.
-    let (w, focused) = match resolve(&target, &wins) {
-        Ok(w) => (w, false),
-        Err(_) if wayland => {
-            let name = target.split_once(':').map(|(_, n)| n).unwrap_or(&target).to_string();
-            (Win { id: "wayland".into(), title: String::new(), app: name.clone(), class: name, bounds: [0.0, 0.0, 0.0, 0.0] }, true)
-        }
-        Err(e) => return Err(e),
+    // Native Wayland windows are invisible to wmctrl. "Front" with nothing to say which window that is stays unknown:
+    // the pointer still works there, but nothing is typed. A named app that isn't found is an error, never "whatever
+    // has the keyboard".
+    let w = if target == "front" && wayland && !wins.first().is_some_and(|w| w.id.starts_with("shell-")) && focused_app().is_none() && active_window_id().is_none() {
+        Win { id: "wayland".into(), title: String::new(), app: String::new(), class: String::new(), bounds: [0.0; 4] }
+    } else {
+        resolve(&target, &wins)?
     };
     refuse_hands_off(&w)?;
-    if !focused && w.id != "wayland" {
+    let native = w.id == "wayland";
+    if !native {
         activate(&w)?;
     }
     let steps = plan.get("steps").and_then(|s| s.as_array()).ok_or("act needs steps")?;
@@ -426,7 +546,19 @@ fn do_act(plan: &Value) -> Result<Value, String> {
             }
             "click" | "press_button" | "click_text" => {
                 if let Some(text) = step.get("text").and_then(|t| t.as_str()).or_else(|| step.get("field").and_then(|t| t.as_str())) {
-                    let found = find_places(&w.app, text, Some(&w));
+                    in_front(&w)?;
+                    if native && atspi_act("press", &w.app, text, "").unwrap_or(false) {
+                        done.push(json!(format!("clicked \"{text}\"")));
+                        continue;
+                    }
+                    // A native window's own positions aren't screen positions: there only what's seen on the screen counts.
+                    // The shell knows where the window is, so words are looked for inside it only.
+                    let shell = w.id.starts_with("shell-");
+                    if shell && atspi_act("press", &w.app, text, "").unwrap_or(false) {
+                        done.push(json!(format!("clicked \"{text}\"")));
+                        continue;
+                    }
+                    let found = if native { ocr_matches(text, true, None) } else if shell { ocr_matches(text, true, Some(&w)) } else { find_places(&w.app, text, Some(&w)) };
                     let exact: Vec<Value> = found.iter().filter(|h| {
                         h.get("match").and_then(|m| m.as_str()) == Some("exact")
                             || h.get("text").and_then(|t| t.as_str()).map(|t| t.eq_ignore_ascii_case(text)).unwrap_or(false)
@@ -444,6 +576,14 @@ fn do_act(plan: &Value) -> Result<Value, String> {
                     click_xy(x, y)?;
                     said = format!("clicked \"{text}\"");
                 } else if let Some(id) = step.get("id").and_then(|v| v.as_u64()) {
+                    in_front(&w)?;
+                    if native || w.id.starts_with("shell-") {
+                        if !atspi_act("press", &w.app, &format!("#{id}"), "")? {
+                            return Err(format!("Control {id} can't be pressed that way. Use click_text with its words."));
+                        }
+                        done.push(json!(format!("clicked id {id}")));
+                        continue;
+                    }
                     let controls = atspi_controls(&w.app);
                     let c = controls.iter().find(|c| c.get("id").and_then(|i| i.as_u64()) == Some(id))
                         .ok_or_else(|| format!("No control id {id}."))?;
@@ -465,16 +605,43 @@ fn do_act(plan: &Value) -> Result<Value, String> {
             "type" | "fill" => {
                 let text = step.get("text").and_then(|t| t.as_str()).unwrap_or("");
                 if action == "fill" {
-                    xdotool(&["key", "ctrl+a"])?;
-                }
-                if !text.is_empty() {
+                    // The named field, never "wherever the cursor is".
+                    let field = control_name(step).ok_or("fill needs field or id")?;
+                    if !atspi_act("fill", &w.app, &field, text)? {
+                        // Found, but the app doesn't take text that way: put the cursor in it and type.
+                        in_front(&w)?;
+                        if !atspi_act("focus", &w.app, &field, "")? {
+                            return Err(format!("I found \"{field}\" but couldn't put the cursor in it, so I typed nothing."));
+                        }
+                        xdotool(&["key", "--clearmodifiers", "ctrl+a"])?;
+                        if text.is_empty() { xdotool(&["key", "--clearmodifiers", "BackSpace"])?; } else { xdotool(&["type", "--clearmodifiers", "--", text])?; }
+                        std::thread::sleep(std::time::Duration::from_millis(150));
+                        match atspi_value(&w.app, &field) {
+                            Some(v) if v.trim() == text.trim() => {}
+                            Some(_) => return Err(format!("\"{field}\" didn't take the text.")),
+                            None => { done.push(json!(format!("filled \"{field}\", but couldn't confirm the field took it"))); continue; }
+                        }
+                    }
+                    said = format!("filled \"{field}\"");
+                } else if !text.is_empty() {
+                    in_front(&w)?;
                     xdotool(&["type", "--clearmodifiers", "--", text])?;
+                    said = "typed".into();
                 }
-                said = action.to_string();
+            }
+            "focus" | "choose" | "set" => {
+                let field = control_name(step).ok_or_else(|| format!("{action} needs field or id"))?;
+                let value = step.get(if action == "choose" { "option" } else { "text" }).and_then(|t| t.as_str()).unwrap_or("on");
+                in_front(&w)?;
+                if !atspi_act(action, &w.app, &field, value)? {
+                    return Err(format!("{} doesn't let me {action} \"{field}\".", w.app));
+                }
+                said = if action == "choose" { format!("chose \"{value}\" in \"{field}\"") } else { format!("{action} \"{field}\"") };
             }
             "key" => {
                 let key = step.get("key").and_then(|k| k.as_str()).ok_or("key needs key")?;
                 let mapped = key.replace("cmd+", "ctrl+").replace("command+", "ctrl+");
+                in_front(&w)?;
                 xdotool(&["key", "--clearmodifiers", &mapped])?;
                 said = format!("pressed {mapped}");
             }
@@ -580,12 +747,12 @@ fn main() {
             }
             out(json!({ "ok": true, "ready": true }));
         }
-        "windows" => match parse_wmctrl_list() {
+        "windows" => match windows() {
             Ok(wins) => out(json!({ "ok": true, "windows": wins.iter().take(30).map(win_json).collect::<Vec<_>>() })),
             Err(e) => fail(&e),
         },
         "front" => {
-            let wins = parse_wmctrl_list().unwrap_or_default();
+            let wins = windows().unwrap_or_default();
             match resolve("front", &wins) {
                 Ok(w) => out(json!({ "ok": true, "app": w.app, "title": w.title, "window": win_json(&w) })),
                 Err(e) => fail(&e),
@@ -596,7 +763,7 @@ fn main() {
             if target == "screen" {
                 out(json!({ "ok": true, "what": "screen" }));
             }
-            match resolve(target, &parse_wmctrl_list().unwrap_or_default()) {
+            match resolve(target, &windows().unwrap_or_default()) {
                 Ok(w) => out(json!({ "ok": true, "window": win_json(&w) })),
                 Err(e) => fail(&e),
             }
@@ -609,7 +776,7 @@ fn main() {
                 if let Err(e) = capture_jpeg(file, None) { fail(&e); }
                 out(json!({ "ok": true, "file": file, "what": "screen" }));
             }
-            match resolve(target, &parse_wmctrl_list().unwrap_or_default()) {
+            match resolve(target, &windows().unwrap_or_default()) {
                 Ok(w) => {
                     if let Err(e) = capture_jpeg(file, Some(&w)) { fail(&e); }
                     out(json!({ "ok": true, "file": file, "window": win_json(&w) }));
@@ -619,7 +786,7 @@ fn main() {
         }
         "ui" => {
             let target = args.get(1).map(String::as_str).unwrap_or("front");
-            match resolve(target, &parse_wmctrl_list().unwrap_or_default()) {
+            match resolve(target, &windows().unwrap_or_default()) {
                 Ok(w) => {
                     let mut controls = atspi_controls(&w.app);
                     let page = ["push button", "button", "link", "page tab", "tab", "entry", "text", "menu item", "check box"];
@@ -661,7 +828,7 @@ fn main() {
             let target = args.get(1).map(String::as_str).unwrap_or("front");
             let query = args.get(2).map(String::as_str).unwrap_or("");
             if query.is_empty() { fail("usage: find-text <target> <text>"); }
-            let wins = parse_wmctrl_list().unwrap_or_default();
+            let wins = windows().unwrap_or_default();
             let w = resolve(if target == "screen" { "front" } else { target }, &wins).ok();
             let app = w.as_ref().map(|w| w.app.as_str()).unwrap_or(target);
             let crop = if target == "screen" { None } else { w.as_ref() };
@@ -680,7 +847,7 @@ fn main() {
             let query = args.get(2).map(String::as_str).unwrap_or("");
             if query.is_empty() { fail("usage: ocr-find <target> <text> [all]"); }
             let all = args.get(3).map(String::as_str) == Some("all");
-            let wins = parse_wmctrl_list().unwrap_or_default();
+            let wins = windows().unwrap_or_default();
             let w = if target == "screen" { None } else { resolve(target, &wins).ok() };
             out(json!({ "ok": true, "matches": ocr_matches(query, all, w.as_ref()) }));
         }
